@@ -7,12 +7,16 @@ extends SceneTree
 # boss floors and each of the Cow's attacks, double melee damage, natural
 # healing, the Cow's arrow resistance, big floors (their size, rooms,
 # enemies, camera and minimap), the wishing well with each of its wishes,
-# the light hook up to your base and back, changing keys, and Options on the
-# title screen (its keys and the base reset), and prints FAIL for anything
-# that's broken.
+# the light hook up to your base and back, changing keys, Options on the
+# title screen (its keys and the base reset), and the campfire (your stats in
+# Stories, and burning cards for wood), and prints FAIL for anything that's
+# broken.
 const Base := preload("res://scripts/base.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
 const OptionsUI := preload("res://scripts/options_ui.gd")
+const Player := preload("res://scripts/player.gd")
+const Stats := preload("res://scripts/stats.gd")
+const CampfireUI := preload("res://scripts/campfire_ui.gd")
 const Cards := preload("res://scripts/cards.gd")
 const Enemy := preload("res://scripts/enemy.gd")
 const Cow := preload("res://scripts/cow.gd")
@@ -78,6 +82,8 @@ func _initialize():
 	main.hook_chance = 0.0  # or light hooks, except on boss floors
 	Keybinds.save_path = "user://feature_test_keys.json"  # not your real keys: these checks change them
 	DirAccess.remove_absolute(Keybinds.save_path)
+	Stats.save_path = "user://feature_test_stats.json"  # or your real stats
+	DirAccess.remove_absolute(Stats.save_path)
 	root.add_child(main)
 	await process_frame
 	check_base_rules(main)
@@ -90,6 +96,8 @@ func _initialize():
 	check_keybind_rules(main)
 	check_options_rules()
 	await check_title_rules()
+	check_card_removal()
+	check_campfire_rules(main)
 
 	main.depth = 3
 	main._new_floor()
@@ -115,6 +123,9 @@ func _initialize():
 		if main.state == main.State.WELL:
 			main._well_ui._close()
 			continue
+		if main.state == main.State.CAMPFIRE:
+			main._campfire_ui._close()
+			continue
 		var ev = InputEventKey.new()
 		ev.pressed = true
 		ev.keycode = keys.pick_random()
@@ -125,8 +136,10 @@ func _initialize():
 	print("skills: ", main.player.skills.map(func(s): return s.name), " used: ", used.keys())
 	print("depth ", main.depth, " turn ", main.turn, " hp ", main.player.hp, " coins ", main.player.coins)
 	print("all rule checks passed" if failures == 0 else "%d rule checks FAILED" % failures)
-	DirAccess.remove_absolute(main.base_save_path)  # in case the random turns took a light hook home and chopped a tree
-	DirAccess.remove_absolute(Keybinds.save_path)
+	var base_path: String = main.base_save_path
+	main.free()  # it saves the stats as it goes, so the files are removed after
+	for path in [base_path, Keybinds.save_path, Stats.save_path]:  # the base too, in case the random turns took a light hook home and chopped a tree
+		DirAccess.remove_absolute(path)
 	quit()
 
 
@@ -1220,3 +1233,179 @@ func check_title_rules() -> void:
 	title._on_back()
 	check(title._credits_button.has_focus(), "Back from the credits lands on Credits")
 	title.free()
+
+
+## What a player's cards add up to, to compare before and after burning one.
+## HP is left out: healing a card gave you stays.
+func card_effects(p) -> Dictionary:
+	return {
+		max_hp = p.max_hp, attack = p.attack, lifesteal = p.lifesteal, thorns = p.thorns,
+		crit = snappedf(p.crit_chance, 0.001), regen = p.regen_every, xp = snappedf(p.xp_mult, 0.001),
+		armor = p.armor, berserk = snappedf(p.berserk, 0.001), kill_heal = p.kill_heal, revives = p.revives,
+		night_vision = p.night_vision, coin_magnet = p.coin_magnet, weapon = p.weapon.get("id", ""),
+		stacks = p.card_stacks.duplicate(), skills = p.skills.map(func(s): return [s.id, s.cooldown]),
+	}
+
+
+## Burning a card undoes it. For every card: take it up to 3 times, then burn
+## the copies one by one, and you're back where you were each time.
+func check_card_removal() -> void:
+	for c in Cards.POOL:
+		var p = Player.new()
+		var before := [card_effects(p)]
+		var copies := 1 if c.type == "weapon" else (3 if c.max_stacks < 0 else mini(c.max_stacks, 3))
+		for n in copies:
+			Cards.apply(p, c)
+			before.append(card_effects(p))
+		for n in copies:
+			before.pop_back()
+			Cards.remove(p, c)
+			check(card_effects(p) == before.back(), "burning %s undoes it (%d left): %s, not %s" % [c.name, before.size() - 1, card_effects(p), before.back()])
+		check(CampfireUI.held_cards(p).is_empty(), "nothing's left after burning every %s" % c.name)
+		p.free()
+
+
+## The campfire in your base: walking into it opens it without a turn passing.
+## Stories shows your stats, which are counted as you play and saved. Burning
+## cards takes them away for wood. Esc goes back, then closes it.
+func check_campfire_rules(main) -> void:
+	var player = main.player
+	var ui = main._campfire_ui
+	main.state = main.State.PLAYER_TURN
+	player.pending_levels = 0
+	player.revives = 0
+	main.wishes = {}
+
+	# Stats are counted as you play: runs, kills, bosses, coins, depths.
+	var stats: Dictionary = main.stats
+	main.depth = 0
+	main.return_depth = 0
+	main._new_floor()
+	var runs: int = stats.runs
+	main._descend()
+	check(main.depth == 1 and stats.runs == runs + 1, "going down the portal starts a new run (%d runs)" % stats.runs)
+	main.depth = 2
+	main._new_floor()
+	clear_enemies(main)
+	var kills: int = stats.kills
+	var run_kills: int = main.run_kills
+	var bosses: int = stats.bosses
+	var rat := Enemy.new()
+	rat.setup(Enemy.KINDS[0], 2)
+	main._add_enemy(rat, player.grid_pos + Vector2i.RIGHT)
+	var cow := Cow.new()
+	cow.setup_boss(5)
+	main._add_enemy(cow, player.grid_pos + Vector2i.LEFT)
+	cow.take_damage(cow.hp)
+	check(stats.kills == kills + 1 and main.run_kills == run_kills + 1 and stats.bosses == bosses + 1, "kills and bosses are counted (%d, %d)" % [stats.kills, stats.bosses])
+	check(stats.best_kills >= main.run_kills and stats.best_level >= player.level, "this run counts toward the bests")
+	var coins: int = stats.coins
+	main.coins[player.grid_pos + Vector2i.DOWN] = 2
+	main._pick_up_coins(player.grid_pos + Vector2i.DOWN)
+	check(stats.coins == coins + 2, "coins you pick up are counted")
+	runs = stats.runs
+	main._descend()
+	check(main.depth == 3 and main.run_depth >= 3 and stats.best_depth >= 3 and stats.runs == runs, "the deepest depth is counted, and going down the stairs isn't a new run")
+	check(Stats.load_saved().best_depth == stats.best_depth, "the stats are saved on the way down")
+
+	# Dying writes down how the run ended, and what killed you.
+	clear_enemies(main)
+	rat = Enemy.new()
+	rat.setup(Enemy.KINDS[0], 3)
+	main._add_enemy(rat, player.grid_pos + Vector2i.RIGHT)
+	player.hp = 1
+	player.shield_turns = 0
+	player.armor = 0
+	main._hit(rat, player, 5, "hit")
+	check(main.state == main.State.DEAD, "the rat finished you off")
+	var last: Dictionary = Stats.load_saved().last
+	check(last.get("depth") == 3 and last.get("level") == player.level and last.get("kills") == main.run_kills and last.get("turns") == main.turn and last.get("by") == rat.display_name, "your death is saved (%s)" % [last])
+	check(Stats.last_run(stats) == "Died on depth 3 at level %d, killed by a %s. %s in %s." % [player.level, rat.display_name, Stats.count(main.run_kills, "kill"), Stats.count(main.turn, "turn")], "the last run in words (%s)" % Stats.last_run(stats))
+	check(Stats.load_saved().best_turns >= main.turn, "the run's turns count toward the most turns")
+	main.state = main.State.PLAYER_TURN
+	player.hp = 1
+	player.poison_turns = 1
+	clear_enemies(main)
+	main._end_player_turn()
+	check(main.state == main.State.DEAD and Stats.last_run(stats).contains("killed by poison"), "poison can kill you too (%s)" % Stats.last_run(stats))
+	check(Stats.killer("Orc") == "an Orc" and Stats.killer("Elite Rat") == "an Elite Rat" and Stats.killer("Cow") == "a Cow", "a or an")
+	var f := FileAccess.open(Stats.save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({kills = "lots", runs = 4.0, last = {depth = 2}, best_level = -3}))
+	f.close()
+	var odd: Dictionary = Stats.load_saved()
+	check(odd.kills == 0 and odd.runs == 4 and odd.last.is_empty() and odd.best_level == 1, "odd things in the stats file are skipped (%s)" % [odd])
+	Stats.save(stats)
+
+	# A light-hook visit home: walking into the campfire opens it, and no turn passes.
+	player.hp = player.max_hp
+	main.state = main.State.PLAYER_TURN
+	main.return_depth = 4
+	main.depth = 0
+	main._new_floor()
+	var fire := Vector2i(-1, -1)
+	for c in main.base_props:
+		if main.base_props[c] == "campfire":
+			fire = c
+	var stand := Vector2i(-1, -1)
+	for d in main.DIRS:
+		if stand.x < 0 and main.floor_cells.has(fire + d):
+			stand = fire + d
+	player.place(stand)
+	var turn_before: int = main.turn
+	press(main, ARROW_KEYS[fire - stand])
+	check(main.state == main.State.CAMPFIRE and ui.visible and main.turn == turn_before and player.grid_pos == stand, "walking into the campfire opens it, and no turn passes")
+	check(texts(ui._row).has("Stories") and texts(ui._row).has("Burn cards") and texts(ui._row).has("Base upgrades"), "the campfire offers Stories, Burn cards and Base upgrades")
+	check(ui._row.get_child(2).focus_mode == Control.FOCUS_NONE, "base upgrades aren't in yet")
+	ui._pick(2)
+	check(ui._page == "", "base upgrades can't be picked yet")
+
+	# Stories: this run, your best run, all your runs, and how the last one ended.
+	ui._pick(0)
+	var lines: Array = texts(ui._stories)
+	check(ui._page == "stories" and lines.has("This run") and lines.has("Best run") and lines.has("All runs"), "Stories shows this run, the best run and all runs")
+	check(lines.has(str(stats.kills)) and lines.has(str(main.run_kills)) and lines.has("Last run: " + Stats.last_run(stats)), "Stories shows the numbers (%s)" % [lines])
+	press(ui, KEY_ESCAPE)
+	check(ui.visible and ui._page == "" and ui._title.text == "Campfire", "Esc goes back to the three cards")
+
+	# Burn cards: pick some, burn them, and they're gone, for wood.
+	for c in CampfireUI.held_cards(player):
+		Cards.remove(player, c)
+	check(CampfireUI.held_cards(player).is_empty() and player.skills.is_empty() and player.weapon.is_empty(), "every card can be burned")
+	player.equip(card("sword"))
+	Cards.apply(player, card("tough_hide"))
+	Cards.apply(player, card("tough_hide"))
+	Cards.apply(player, card("fireball"))
+	Cards.apply(player, card("fireball"))
+	Cards.apply(player, card("mend"))
+	var held: Array = CampfireUI.held_cards(player).map(func(c): return c.id)
+	check(held == ["sword", "fireball", "fireball", "mend", "tough_hide", "tough_hide"], "your cards, one for each copy (%s)" % [held])
+	press(ui, KEY_2)
+	check(ui._page == "burn" and ui._burn_grid.get_child_count() == 6 and ui._burn_button.disabled, "the burn page shows every copy, and nothing's picked yet")
+	for i in [0, 1, 3, 4, 5]:
+		ui._pick(i)
+	ui._pick(5)  # changed your mind
+	check(ui._burn_button.text == "Burn 4 cards for 6 wood" and not ui._burn_button.disabled, "4 cards picked for 6 wood (%s)" % ui._burn_button.text)
+	var wood: int = main.wood
+	var attack: int = player.attack
+	var max_hp: int = player.max_hp
+	var cooldown: int = player.find_skill("fireball").cooldown
+	var burned: int = stats.burned
+	ui._burn_button.pressed.emit()
+	check(main.wood == wood + 6 and Base.load_changes(main.base_save_path).wood == main.wood, "burning gives wood, and it's saved (%d)" % main.wood)
+	check(player.weapon.is_empty() and player.attack == attack - 2, "the sword is gone")
+	check(player.card_stacks.get("tough_hide") == 1 and player.max_hp == max_hp - 5, "one Tough Hide is gone")
+	check(player.find_skill("fireball").cooldown == cooldown + 1 and player.find_skill("mend").is_empty(), "Fireball loses an upgrade, and Mend is gone")
+	check(stats.burned == burned + 4 and main.log_lines.back() == "You burn 4 cards. +6 wood.", "the burned cards are counted (%s)" % main.log_lines.back())
+	check(ui._burn_grid.get_child_count() == 2 and ui._note.text.contains("6 wood"), "the burn page shows what's left")
+	press(ui, KEY_ESCAPE)
+	press(ui, KEY_ESCAPE)
+	check(not ui.visible and main.state == main.State.PLAYER_TURN, "Esc twice leaves the campfire")
+
+	# With no cards, there's nothing to burn.
+	var nobody = Player.new()
+	ui.open(nobody, stats, {}, 0)
+	ui._pick(1)
+	check(ui._page == "" and ui._row.get_child(1).focus_mode == Control.FOCUS_NONE, "with no cards, Burn cards can't be picked")
+	ui._close()
+	nobody.free()
+	main.state = main.State.PLAYER_TURN

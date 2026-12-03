@@ -1,6 +1,6 @@
 extends RefCounted
 ## Card pool offered on level-up. To add a card: add an entry to POOL and a
-## branch in apply() (passives) or in main.gd's _use_skill() (skills).
+## branch in apply() and remove() (passives) or in main.gd's _use_skill() (skills).
 ## max_stacks is how many times a card can be picked; -1 means no limit.
 
 const RARITY_WEIGHTS := {common = 60, rare = 30, epic = 10, legendary = 3}
@@ -185,3 +185,61 @@ static func apply(player, card: Dictionary) -> void:
 		else:
 			owned.cooldown = max(1, owned.cooldown - 1)
 			owned.ready_in = 0
+
+
+## Takes one copy of `card` away from the player and undoes what apply() did
+## (burning cards at the campfire). Healing it gave you stays.
+static func remove(player, card: Dictionary) -> void:
+	if card.type == "weapon":
+		if player.weapon.get("id", "") == card.id:
+			player.equip({})
+		return
+	var stacks: int = player.card_stacks.get(card.id, 0)
+	if stacks == 0:
+		return
+	if stacks == 1:
+		player.card_stacks.erase(card.id)
+	else:
+		player.card_stacks[card.id] = stacks - 1
+	match card.id:
+		"tough_hide":
+			player.max_hp -= 5
+		"sharpened_blade":
+			player.attack -= 1
+		"vampiric":
+			player.lifesteal -= 1
+		"thorns":
+			player.thorns -= 1
+		"second_wind":
+			player.regen_every = 0 if stacks == 1 else maxi(2, 6 - 2 * (stacks - 2))  # what the stacks left give
+		"keen_eye":
+			player.crit_chance -= 0.15
+		"quick_study":
+			player.xp_mult -= 0.25
+		"iron_skin":
+			player.armor -= 1
+		"berserker":
+			player.berserk -= 0.5
+		"bloodlust":
+			player.kill_heal -= 3
+		"phoenix_heart":
+			player.revives = maxi(0, player.revives - 1)  # 0 already if it saved you
+		"night_vision":
+			player.night_vision = false
+		"coin_magnet":
+			player.coin_magnet = false
+		"titans_grip":
+			player.attack -= 5
+			player.max_hp -= 10
+		"glass_cannon":
+			player.attack -= 3
+			player.max_hp += 5
+	if card.type == "skill":
+		var owned: Dictionary = player.find_skill(card.id)
+		if stacks == 1:
+			player.skills.erase(owned)
+		else:
+			owned.cooldown += 1
+	player.max_hp = maxi(1, player.max_hp)
+	player.hp = mini(player.hp, player.max_hp)
+	player.queue_redraw()

@@ -18,6 +18,8 @@ const CardPickerUI := preload("res://scripts/card_picker_ui.gd")
 const Wishes := preload("res://scripts/wishes.gd")
 const WellUI := preload("res://scripts/well_ui.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
+const Stats := preload("res://scripts/stats.gd")
+const CampfireUI := preload("res://scripts/campfire_ui.gd")
 
 const W := 30  # the screen is W x H tiles, and so are most floors
 const H := 18
@@ -50,7 +52,7 @@ const COIN_SIZE := 16  # coins on the ground are drawn at half a tile
 const GOLD := Color(1.0, 0.84, 0.3)  # coins, the shop sign, and the Break Wall and building outlines
 const WOOD_COLOR := Color(0.85, 0.62, 0.36)  # the "+2 wood" you see when a tree comes down
 
-enum State { PLAYER_TURN, LEVEL_UP, DEAD, SHOP, PICKER, WELL }
+enum State { PLAYER_TURN, LEVEL_UP, DEAD, SHOP, PICKER, WELL, CAMPFIRE }
 const _SEQ := [51, 59, 41, 49, 60, 53, 40, 50, 63, 54, 42, 97]
 
 var state := State.PLAYER_TURN
@@ -82,6 +84,10 @@ var last_step := Vector2i.ZERO  # your move this turn (zero if you didn't move);
 var base_props := {}  # in the base: Vector2i -> "tree", "water" or "campfire"
 var base_save_path := Base.SAVE_PATH  # where the base is saved (the tests use their own file)
 var wood := 0  # from chopping trees in the base; walls cost it. Saved with the base.
+var stats := {}  # your stats over every run, for Stories at the campfire (see stats.gd)
+var run_kills := 0  # enemies killed this run
+var run_depth := 0  # the deepest depth this run, 0 before you've gone down
+var _hurt_by := ""  # what hit you last, so a death can say what killed you
 var astar := AStarGrid2D.new()
 var player: Player
 var enemies: Array = []
@@ -102,6 +108,7 @@ var _purse_label: Label
 var _shop_ui: ShopUI
 var _well_ui: WellUI
 var _picker: CardPickerUI
+var _campfire_ui: CampfireUI
 var _seq_pos := 0
 var _seq_last := 0
 var _danger_layer: Node2D  # frames boss attack tiles above the units
@@ -114,6 +121,7 @@ var _build_hover := Vector2i(-1, -1)  # in the base: the tile under the mouse
 func _ready() -> void:
 	randomize()
 	Keybinds.setup()  # the keys from Options (the title screen sets them up too)
+	stats = Stats.load_saved()
 	_coin_tex = _load_art("coin")
 	_shop_tex = _load_art("shopkeeper")
 	_well_tex = _load_art("well")
@@ -139,8 +147,14 @@ func _ready() -> void:
 	_log(Keybinds.hint())
 	if in_base():
 		_log("This is your base. Walk into trees to chop wood. Click to build a wall (%d wood) or take one down." % Base.WALL_COST)
-		_log("Walk into the portal to go down to depth 1.")
+		_log("Walk into the campfire to sit by it, and into the portal to go down to depth 1.")
 	_refresh_hud()
+
+
+## Leaving the game (back to the title, a new run, or quitting) saves your stats.
+func _exit_tree() -> void:
+	if not stats.is_empty():
+		_save_stats()
 
 
 # --- Dungeon -----------------------------------------------------------------
@@ -625,7 +639,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.keycode == KEY_ESCAPE and breaking:
 		_aim_break_wall(KEY_ESCAPE)
 		return
-	if event.keycode == KEY_ESCAPE and state not in [State.LEVEL_UP, State.SHOP, State.PICKER, State.WELL]:
+	if event.keycode == KEY_ESCAPE and state not in [State.LEVEL_UP, State.SHOP, State.PICKER, State.WELL, State.CAMPFIRE]:
 		get_tree().change_scene_to_file("res://scenes/title.tscn")
 		return
 	if state == State.DEAD:
@@ -667,6 +681,9 @@ func _player_step(dir: Vector2i) -> bool:
 	if target == well:
 		_use_well()  # no turn passes here either
 		return false
+	if base_props.get(target, "") == "campfire":
+		_open_campfire()  # or here
+		return false
 	var enemy = _enemy_at(target)
 	if enemy:
 		_player_attack(enemy, dir)
@@ -704,7 +721,11 @@ func _descend() -> void:
 		depth += 1
 		if from_base:
 			turn = 0  # a new run: this step ends turn 0, so the dungeon starts on turn 1
+			stats.runs += 1
 	return_depth = 0
+	run_depth = maxi(run_depth, depth)
+	stats.best_depth = maxi(stats.best_depth, depth)
+	_save_stats()
 	_new_floor()
 	var before := player.hp
 	player.heal(ceili(player.max_hp * DESCEND_HEAL))
@@ -808,6 +829,7 @@ func _end_player_turn() -> void:
 		player.poison_turns -= 1
 		player.queue_redraw()
 		_log("Poison deals 1 damage.")
+		_hurt_by = "poison"
 		player.take_damage(1)
 	if state == State.DEAD:
 		_refresh_hud()
@@ -898,6 +920,7 @@ func _drop_coin(e) -> void:
 		return
 	if player.coin_magnet:
 		player.coins += n
+		stats.coins += n
 		for i in n:
 			_fly_coin(e.grid_pos, i * 0.1)
 	else:
@@ -911,6 +934,7 @@ func _pick_up_coins(cell: Vector2i) -> void:
 		return
 	coins.erase(cell)
 	player.coins += n
+	stats.coins += n
 	player.popup("+%d coin%s" % [n, "s" if n > 1 else ""], GOLD)
 	queue_redraw()
 
@@ -919,6 +943,7 @@ func _pick_up_coins(cell: Vector2i) -> void:
 func _magnet_coins() -> void:
 	for c in coins:
 		player.coins += coins[c]
+		stats.coins += coins[c]
 		_fly_coin(c)
 	coins.clear()
 	queue_redraw()
@@ -1044,6 +1069,7 @@ func _use_well() -> void:
 
 func _on_wish_made(wish: Dictionary) -> void:
 	wishes[wish.id] = _wish(wish.id) + 1
+	stats.wishes += 1
 	well_used = true
 	state = State.PLAYER_TURN
 	_log("You wish for %s. It starts on the next floor." % wish.name)
@@ -1096,7 +1122,9 @@ func _hook_up() -> void:
 	player.queue_redraw()
 	_new_floor()
 	last_step = Vector2i.ZERO
+	_save_stats()
 	_log("The light hook pulls you up to your base. Your run waits for you.")
+	_log("Walk into the campfire to burn cards for wood, or sit by it for a while.")
 	_log("Walk into the portal to go back down to depth %d." % return_depth)
 
 
@@ -1227,6 +1255,7 @@ func _chop(cell: Vector2i, dir: Vector2i) -> void:
 	floor_cells[cell] = true
 	astar.set_point_solid(cell, false)
 	wood += Base.WOOD_PER_TREE
+	stats.trees += 1
 	player.bump(dir)
 	player.popup("+%d wood" % Base.WOOD_PER_TREE, WOOD_COLOR)
 	_rubble(cell, Color(0.5, 0.33, 0.18))
@@ -1238,6 +1267,42 @@ func _chop(cell: Vector2i, dir: Vector2i) -> void:
 func _save_base() -> void:
 	if not Base.save_changes(base_save_path, floor_cells, base_props, wood):
 		_log("Couldn't save your base.")
+
+
+# --- Campfire ------------------------------------------------------------------
+
+## Walking into the campfire in your base: Stories, burning cards, and base
+## upgrades (see campfire_ui.gd). No turn passes.
+func _open_campfire() -> void:
+	state = State.CAMPFIRE
+	_campfire_ui.open(player, stats, _run_summary(), wood)
+
+
+## This run so far, for Stories. A run starts when you first go down the portal.
+func _run_summary() -> Dictionary:
+	return {started = run_depth > 0, level = player.level, depth = run_depth, kills = run_kills, turns = turn, coins = player.coins}
+
+
+## Cards burned at the campfire: they're taken away (undoing what they did),
+## and you get their wood.
+func _on_cards_burned(cards: Array, gained: int) -> void:
+	for card in cards:
+		Cards.remove(player, card)
+	wood += gained
+	stats.burned += cards.size()
+	_log("You burn %s. +%d wood." % [cards[0].name if cards.size() == 1 else "%d cards" % cards.size(), gained])
+	player.popup("+%d wood" % gained, WOOD_COLOR)
+	_save_base()
+	_save_stats()
+	_update_fov()  # without Night Vision the fog comes back
+	_refresh_hud()
+
+
+## Saves your stats (see stats.gd). A run in progress counts toward the most turns.
+func _save_stats() -> void:
+	if run_depth > 0:
+		stats.best_turns = maxi(stats.best_turns, turn)
+	Stats.save(stats)
 
 
 # --- Combat ------------------------------------------------------------------
@@ -1311,6 +1376,8 @@ func _hit(attacker, defender, base: int, verb: String) -> void:
 			return
 		dmg = max(1, dmg - player.armor)
 	_log("%s %s %s for %d%s." % [attacker.display_name, verb, defender.display_name, dmg, note])
+	if defender == player:
+		_hurt_by = attacker.display_name
 	defender.take_damage(dmg)
 
 
@@ -1378,6 +1445,12 @@ func _on_enemy_died(e) -> void:
 	var xp := ceili(e.xp_value * (1.0 + Wishes.REWARD * wish_count()))  # wishes add XP (see wishes.gd)
 	_log("%s dies. +%d XP" % [e.display_name, ceili(xp * player.xp_mult)])
 	player.gain_xp(xp)
+	run_kills += 1
+	stats.kills += 1
+	if e.has_method("boss_turn"):
+		stats.bosses += 1
+	stats.best_kills = maxi(stats.best_kills, run_kills)
+	stats.best_level = maxi(stats.best_level, player.level)
 	if player.kill_heal > 0 and player.is_alive():
 		player.heal(player.kill_heal)
 	_drop_coin(e)
@@ -1399,6 +1472,8 @@ func _on_player_died(_p) -> void:
 		_log("You lost your %d coin%s." % [player.coins, "s" if player.coins > 1 else ""])
 		player.coins = 0
 	_log("You died on depth %d at level %d. Press R to go back to your base, or Esc for the menu." % [depth, player.level])
+	stats.last = {depth = depth, level = player.level, kills = run_kills, turns = turn, by = _hurt_by}
+	_save_stats()
 
 
 # --- Helpers -----------------------------------------------------------------
@@ -1552,6 +1627,10 @@ func _build_hud() -> void:
 	_picker.taken.connect(_on_picker_taken)
 	_picker.closed.connect(_on_shop_closed)  # same as leaving the shop: back to playing
 	add_child(_picker)
+	_campfire_ui = CampfireUI.new()
+	_campfire_ui.burned.connect(_on_cards_burned)
+	_campfire_ui.closed.connect(_on_shop_closed)
+	add_child(_campfire_ui)
 
 
 func _refresh_hud() -> void:

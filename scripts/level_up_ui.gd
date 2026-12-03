@@ -51,9 +51,9 @@ func show_choices(player, cards: Array) -> void:
 
 
 ## One card: the art/card_<rarity>.png frame scaled up, name on top, then
-## rarity/type (or the card's `subtitle`), description, and the key to press
-## at the bottom. `s` shrinks the whole card.
-func _make_card(i: int, card: Dictionary, player, s := 1.0, show_key := true) -> Button:
+## rarity/type (or the card's `subtitle`), description (or `text`), and the
+## key to press at the bottom. `s` shrinks the whole card.
+func _make_card(i: int, card: Dictionary, player, s := 1.0, show_key := true, text := "") -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = CARD_SIZE * s
 	b.pivot_offset = CARD_SIZE * s / 2
@@ -96,7 +96,7 @@ func _make_card(i: int, card: Dictionary, player, s := 1.0, show_key := true) ->
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		box.add_child(icon)
-	var desc := _label(Cards.describe(player, card), roundi(14 * s), ink)
+	var desc := _label(text if text != "" else Cards.describe(player, card), roundi(14 * s), ink)
 	desc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	desc.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	box.add_child(desc)
