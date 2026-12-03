@@ -4,14 +4,19 @@ extends "res://scripts/level_up_ui.gd"
 ## - Stories: your stats, from this run and every run before (see stats.gd).
 ## - Burn cards: pick cards you hold and burn them for wood (BURN_WOOD, by
 ##   rarity). main.gd takes the cards away and adds the wood.
-## - Base upgrades: buying the land around your base. Not in yet.
+## - Base upgrades: your land on a 3 x 3 map. Pick a plot next to yours and
+##   buy it with wood (see base.gd). main.gd makes the land.
 ## Esc or Back goes back to the three cards, then Esc or Leave closes it.
 ## Reuses the card look from level_up_ui.gd.
 
 signal burned(cards: Array, wood: int)
+signal land_bought(plot: Vector2i)
 signal closed
 
 const Stats := preload("res://scripts/stats.gd")
+const Base := preload("res://scripts/base.gd")
+const PLOT_SIZE := Vector2(180, 108)  # a plot on the Base upgrades map: its 30 x 18 tiles at 6 pixels each
+const NO_PLOT := Vector2i(9, 9)  # no plot picked to buy
 const BURN_WOOD := {common = 1, rare = 2, epic = 3, legendary = 5}  # wood for burning a card
 const SCALE := 0.7  # cards on the burn page are drawn at 70% of the level-up size
 const COLUMNS := 6
@@ -27,14 +32,15 @@ const OPTIONS := [
 	{id = "burn", name = "Burn cards", type = "campfire", subtitle = "FOR WOOD", rarity = "epic",
 		desc = "Throw cards you hold into the fire for wood."},
 	{id = "land", name = "Base upgrades", type = "campfire", subtitle = "MORE LAND", rarity = "legendary",
-		desc = "Buy the land around your base to make it bigger. Coming soon."},
+		desc = "Buy the land around your base to make it bigger."},
 ]
 
 var _player
 var _stats: Dictionary
 var _run: Dictionary  # this run so far: {started, level, depth, kills, turns, coins}
 var _wood := 0
-var _page := ""  # "" for the three cards, or "stories" or "burn"
+var _land := {}  # your land (see main.gd's _land_summary): {plots = {plot: {owned, for_sale, picture, enemies}}, price}
+var _page := ""  # "" for the three cards, or "stories", "burn" or "land"
 var _note: Label
 var _stories: VBoxContainer
 var _burn: VBoxContainer
@@ -44,6 +50,11 @@ var _burn_button: Button
 var _held := []  # the cards on the burn page, one for each copy you hold
 var _marked := {}  # index in _held -> true, for the cards picked to burn
 var _rings := []  # the fire-coloured frame around each card on the burn page, shown when it's picked
+var _land_page: VBoxContainer
+var _land_grid: GridContainer
+var _buy_button: Button
+var _chosen := NO_PLOT  # the plot picked to buy
+var _plot_rings := {}  # plot -> the fire-coloured frame around it on the map, shown when it's picked
 var _back: Button
 
 
@@ -73,25 +84,44 @@ func _ready() -> void:
 	_burn_grid.add_theme_constant_override("v_separation", GAP)
 	_burn_scroll.add_child(_burn_grid)
 
+	_land_page = VBoxContainer.new()
+	box.add_child(_land_page)
+	_land_grid = GridContainer.new()
+	_land_grid.columns = 3
+	_land_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_land_grid.add_theme_constant_override("h_separation", 8)
+	_land_grid.add_theme_constant_override("v_separation", 8)
+	_land_page.add_child(_land_grid)
+
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 48)
 	box.add_child(buttons)
 	_burn_button = _menu_button("", _burn_marked)
 	buttons.add_child(_burn_button)
+	_buy_button = _menu_button("", _buy_chosen)
+	buttons.add_child(_buy_button)
 	_back = _menu_button("", _go_back)
 	buttons.add_child(_back)
 
 
 ## Opens on the three cards. `run` is this run so far (see main.gd's
-## _run_summary), and `wood` the wood you have.
-func open(player, stats: Dictionary, run: Dictionary, wood: int) -> void:
+## _run_summary), `wood` the wood you have, and `land` your land (see
+## main.gd's _land_summary).
+func open(player, stats: Dictionary, run: Dictionary, wood: int, land := {}) -> void:
 	_player = player
 	_stats = stats
 	_run = run
 	_wood = wood
+	_land = land
 	_show_page("")
 	show()
+
+
+## main.gd sends your land and wood back after you buy a plot.
+func set_land(land: Dictionary, wood: int) -> void:
+	_land = land
+	_wood = wood
 
 
 ## Every card you hold, one for each copy: your weapon, then your skills
@@ -114,16 +144,20 @@ func _can_choose(option: Dictionary) -> bool:
 			return true
 		"burn":
 			return not held_cards(_player).is_empty()
-	return false  # base upgrades: coming soon
+		"land":
+			return not _land.is_empty()
+	return false
 
 
 func _show_page(page: String) -> void:
 	_page = page
-	(get_child(0) as ColorRect).color.a = 0.9 if page == "burn" else 0.65  # the burn page covers the bar at the bottom too
+	(get_child(0) as ColorRect).color.a = 0.9 if page in ["burn", "land"] else 0.65  # these pages cover the bar at the bottom too
 	_row.visible = page == ""
 	_stories.visible = page == "stories"
 	_burn.visible = page == "burn"
 	_burn_button.visible = page == "burn"
+	_land_page.visible = page == "land"
+	_buy_button.visible = page == "land"
 	_back.text = "Leave  [Esc]" if page == "" else "Back  [Esc]"
 	match page:
 		"":
@@ -142,6 +176,12 @@ func _show_page(page: String) -> void:
 			_burn_scroll.scroll_vertical = 0
 			_fill_burn()
 			_focus_burn_card.call_deferred(0)
+		"land":
+			_title.text = "Base upgrades"
+			_chosen = NO_PLOT
+			_note.text = _land_intro()
+			_fill_land()
+			_focus_plot.call_deferred(_first_for_sale())
 
 
 func _fill_options() -> void:
@@ -152,6 +192,9 @@ func _fill_options() -> void:
 		var text: String = option.desc
 		if option.id == "burn" and not _can_choose(option):
 			text = "You have no cards to burn. Cards only last for one run, so a light hook brings them home."
+		elif option.id == "land" and _can_choose(option):
+			var price: int = _land.price
+			text = "Buy the land around your base. The next plot costs %d wood." % price if price >= 0 else "You own all the land around your base."
 		var b := _make_card(i, option, _player, 1.0, true, text)
 		if not _can_choose(option):
 			b.modulate = Color(0.55, 0.55, 0.55)
@@ -326,6 +369,177 @@ func _focus_burn_card(i: int) -> void:
 		_back.grab_focus()
 		return
 	(cells[mini(i, cells.size() - 1)].get_child(0) as Button).grab_focus()
+
+
+# --- Base upgrades ----------------------------------------------------------------
+
+func _land_intro() -> String:
+	var price: int = _land.price
+	if price < 0:
+		return "You own all the land around your base."
+	return "Buy land next to yours to make your base bigger. The next plot costs %d wood, and you have %d wood." % [price, _wood]
+
+
+## The 3 x 3 map, from the north-west corner: a picture of each plot you own,
+## and what's for sale.
+func _fill_land() -> void:
+	_clear(_land_grid)
+	_plot_rings.clear()
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			_land_grid.add_child(_plot_button(Vector2i(x, y)))
+	_show_chosen()
+
+
+## One plot on the map, drawn like a key cap: its picture if it's yours,
+## else its price if it's for sale, else locked.
+func _plot_button(p: Vector2i) -> Button:
+	var plot: Dictionary = _land.plots[p]
+	var b := Button.new()
+	b.custom_minimum_size = PLOT_SIZE
+	var look := StyleBoxFlat.new()
+	look.bg_color = Color(0.07, 0.07, 0.08)
+	look.border_color = WOOD if plot.for_sale else Color(0.35, 0.35, 0.38)
+	look.set_border_width_all(2)
+	var lit: StyleBoxFlat = look.duplicate()
+	lit.border_color = GOLD
+	var ring: StyleBoxFlat = lit.duplicate()  # drawn on top while it has the keyboard
+	ring.draw_center = false
+	for state in ["normal", "disabled"]:
+		b.add_theme_stylebox_override(state, look)
+	for state in ["hover", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(state, lit)
+	b.add_theme_stylebox_override("focus", ring)
+	b.pressed.connect(_pick_plot.bind(p))
+	if plot.owned:
+		var picture := TextureRect.new()
+		picture.texture = plot.picture
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_SCALE
+		picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		for side in [SIDE_LEFT, SIDE_TOP]:
+			picture.set_offset(side, 2)
+		for side in [SIDE_RIGHT, SIDE_BOTTOM]:
+			picture.set_offset(side, -2)
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(picture)
+		var caption := "Your base" if p == Base.HOME else _enemies(plot.enemies) if plot.enemies > 0 else ""
+		if caption != "":
+			var tag := _label(caption, 13, Color.WHITE)
+			var shade := StyleBoxFlat.new()
+			shade.bg_color = Color(0, 0, 0, 0.6)
+			shade.set_content_margin_all(2)
+			tag.add_theme_stylebox_override("normal", shade)
+			tag.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+			tag.offset_left = 2
+			tag.offset_right = -2
+			tag.offset_bottom = -2
+			tag.offset_top = -22
+			b.add_child(tag)
+	else:
+		var text := "For sale\n%d wood" % _land.price if plot.for_sale else "Locked"
+		var tag := _label(text, 16 if plot.for_sale else 14, WOOD if plot.for_sale else Color(0.5, 0.5, 0.52))
+		tag.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		b.add_child(tag)
+	if plot.for_sale:
+		var mark := Panel.new()
+		mark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var frame := StyleBoxFlat.new()
+		frame.draw_center = false
+		frame.border_color = FIRE
+		frame.set_border_width_all(4)
+		frame.set_expand_margin_all(3)
+		mark.add_theme_stylebox_override("panel", frame)
+		b.add_child(mark)
+		_plot_rings[p] = mark
+	return b
+
+
+## "1 enemy", "6 enemies".
+static func _enemies(n: int) -> String:
+	return "1 enemy" if n == 1 else "%d enemies" % n
+
+
+## A click or Enter on plot `p`: picks it to buy (or puts it back) if it's
+## for sale, else says what it is.
+func _pick_plot(p: Vector2i) -> void:
+	if not visible or _page != "land":
+		return
+	var plot: Dictionary = _land.plots[p]
+	var called := Base.plot_name(p)
+	called = called[0].to_upper() + called.substr(1)
+	if plot.for_sale:
+		_chosen = NO_PLOT if _chosen == p else p
+		if _chosen == NO_PLOT:
+			_note.text = _land_intro()
+		elif _wood >= _land.price:
+			_note.text = "%s is for sale for %d wood. You have %d wood." % [called, _land.price, _wood]
+		else:
+			_note.text = "%s is for sale for %d wood. You have %d wood, so you need %d more." % [called, _land.price, _wood, _land.price - _wood]
+	elif p == Base.HOME:
+		_note.text = "This is your base."
+	elif plot.owned:
+		var left := "It's safe." if plot.enemies == 0 else "An enemy is still there." if plot.enemies == 1 else "%d enemies are still there." % plot.enemies
+		_note.text = "%s is yours. %s" % [called, left]
+	else:
+		_note.text = "You can only buy land next to land you own."
+	_show_chosen()
+
+
+func _show_chosen() -> void:
+	for p in _plot_rings:
+		_plot_rings[p].visible = p == _chosen
+	var price: int = _land.price
+	_buy_button.disabled = true
+	if price < 0:
+		_buy_button.text = "You own all the land"
+	elif _chosen == NO_PLOT:
+		_buy_button.text = "Pick land to buy"
+	elif _wood < price:
+		_buy_button.text = "You need %d wood" % price
+	else:
+		_buy_button.text = "Buy %s for %d wood" % [Base.plot_name(_chosen), price]
+		_buy_button.disabled = false
+
+
+func _buy_chosen() -> void:
+	if not visible or _page != "land" or _chosen == NO_PLOT or _land.price < 0 or _wood < _land.price:
+		return
+	var p := _chosen
+	var price: int = _land.price
+	_chosen = NO_PLOT
+	land_bought.emit(p)  # main.gd makes the land, and sends it back with set_land
+	_fill_land()
+	var plot: Dictionary = _land.plots[p]
+	if not plot.owned:
+		_note.text = "Couldn't buy it."
+		return
+	_note.text = "You bought %s for %d wood, and you have %d wood left." % [Base.plot_name(p), price, _wood]
+	if plot.enemies > 0:
+		_note.text += " Watch out for the %s there." % ("enemy" if plot.enemies == 1 else _enemies(plot.enemies))
+	_focus_plot.call_deferred(p)
+
+
+## The first plot for sale, or your base if none is.
+func _first_for_sale() -> Vector2i:
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			if _land.plots[Vector2i(x, y)].for_sale:
+				return Vector2i(x, y)
+	return Base.HOME
+
+
+## Keyboard focus on plot `p` on the map, once it's on screen.
+func _focus_plot(p: Vector2i) -> void:
+	if not visible or _page != "land":
+		return
+	var cells := _land_grid.get_children()
+	var i := (p.y + 1) * 3 + p.x + 1
+	if i < cells.size():
+		(cells[i] as Button).grab_focus()
 
 
 # --- Keys and leaving ------------------------------------------------------------

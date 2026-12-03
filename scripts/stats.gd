@@ -60,12 +60,13 @@ static func killer(by: String) -> String:
 
 
 ## The last run in one line, like "Died on depth 7 at level 9, killed by a
-## Knight." Empty before your first death.
+## Knight." Empty before your first death. Depth 0 is your base.
 static func last_run(stats: Dictionary) -> String:
 	var last: Dictionary = stats.last
 	if last.is_empty():
 		return ""
-	var text := "Died on depth %d at level %d" % [last.depth, last.level]
+	var where := "in your base" if last.depth == 0 else "on depth %d" % last.depth
+	var text := "Died %s at level %d" % [where, last.level]
 	if last.by != "":
 		text += ", killed by %s" % killer(last.by)
 	return text + ". %s in %s." % [count(last.kills, "kill"), count(last.turns, "turn")]

@@ -33,6 +33,8 @@ const BIG_FLOOR_CHANCE := 0.3  # chance a normal floor is big, from BIG_FLOOR_FI
 const BIG_FLOOR_FIRST_DEPTH := 2
 const BIG_FLOOR_ENEMIES := 2  # a big floor has this many times the enemies (and the cap)
 const MINIMAP_TILE := 3  # pixels per tile on the minimap
+const BASE_MINIMAP_TILE := 2  # in your base, which can be 3 x 3 screens
+const DRAW_MARGIN := 6  # tiles drawn around the screen, so the camera can glide a bit before the map is redrawn
 const BOSS_EVERY := 5  # every 5th depth is a cave with a boss and no other enemies
 const CAVE_FILL := 0.42  # share of a boss cave that is floor
 const BOSS_SPAWN_DIST := 8  # the boss starts at least this many steps from you
@@ -51,6 +53,12 @@ const HOOK_FIRST_DEPTH := 2
 const COIN_SIZE := 16  # coins on the ground are drawn at half a tile
 const GOLD := Color(1.0, 0.84, 0.3)  # coins, the shop sign, and the Break Wall and building outlines
 const WOOD_COLOR := Color(0.85, 0.62, 0.36)  # the "+2 wood" you see when a tree comes down
+## Your base without its art, and on the minimap and the campfire's map of your land.
+const LAND_COLORS := {
+	floor = Color(0.3, 0.46, 0.26), wall = Color(0.45, 0.34, 0.23), tree = Color(0.11, 0.32, 0.14),
+	water = Color(0.17, 0.4, 0.75), campfire = Color(1, 0.55, 0.15), portal = Color(0.65, 0.45, 1),
+	enemy = Color(1, 0.3, 0.25),
+}
 
 enum State { PLAYER_TURN, LEVEL_UP, DEAD, SHOP, PICKER, WELL, CAMPFIRE }
 const _SEQ := [51, 59, 41, 49, 60, 53, 40, 50, 63, 54, 42, 97]
@@ -58,8 +66,9 @@ const _SEQ := [51, 59, 41, 49, 60, 53, 40, 50, 63, 54, 42, 97]
 var state := State.PLAYER_TURN
 var depth := 0  # 0 is your base, 1 and up the dungeon
 var turn := 1
-var map_w := W  # this floor's size in tiles: W x H, or BIG_FLOOR_SIZE on a big floor
+var map_w := W  # this floor's size in tiles: W x H, or BIG_FLOOR_SIZE on a big floor, or all the land you own in your base
 var map_h := H
+var map_origin := Vector2i.ZERO  # this floor's top-left tile: (0, 0), except in a base with land to the west or north
 var big_floor_chance := BIG_FLOOR_CHANCE  # the tests set 0 or 1 to choose
 var floor_cells := {}  # Vector2i -> true
 var rooms: Array[Rect2i] = []
@@ -84,6 +93,7 @@ var last_step := Vector2i.ZERO  # your move this turn (zero if you didn't move);
 var base_props := {}  # in the base: Vector2i -> "tree", "water" or "campfire"
 var base_save_path := Base.SAVE_PATH  # where the base is saved (the tests use their own file)
 var wood := 0  # from chopping trees in the base; walls cost it. Saved with the base.
+var land := {}  # in the base: the plots you bought -> their rows (see base.gd)
 var stats := {}  # your stats over every run, for Stories at the campfire (see stats.gd)
 var run_kills := 0  # enemies killed this run
 var run_depth := 0  # the deepest depth this run, 0 before you've gone down
@@ -111,11 +121,13 @@ var _picker: CardPickerUI
 var _campfire_ui: CampfireUI
 var _seq_pos := 0
 var _seq_last := 0
-var _danger_layer: Node2D  # frames boss attack tiles above the units
+var _overlay: Node2D  # frames drawn above the units: boss attack tiles, and in the base the tile a click builds on
+var _drawn := Rect2i()  # the tiles _draw drew last time
 var _camera: Camera2D  # follows you on big floors; on W x H floors it can't move
 var _minimap: Control  # top-right corner, on big floors only
 var _prop_tex := {}  # "tree" -> art/tree.png and so on, null where there's no file yet
 var _build_hover := Vector2i(-1, -1)  # in the base: the tile under the mouse
+var _land_tex: ImageTexture  # the minimap's picture of your land, one pixel per tile
 
 
 func _ready() -> void:
@@ -129,10 +141,10 @@ func _ready() -> void:
 	for prop in Base.PROPS.values():
 		_prop_tex[prop] = _load_art(prop)
 	_build_hud()
-	_danger_layer = Node2D.new()
-	_danger_layer.z_index = 4
-	_danger_layer.draw.connect(_draw_danger_frames)
-	add_child(_danger_layer)
+	_overlay = Node2D.new()
+	_overlay.z_index = 4
+	_overlay.draw.connect(_draw_overlay)
+	add_child(_overlay)
 	_camera = Camera2D.new()
 	_camera.position_smoothing_enabled = true
 	_camera.position_smoothing_speed = 8.0
@@ -152,9 +164,12 @@ func _ready() -> void:
 
 
 ## Leaving the game (back to the title, a new run, or quitting) saves your stats.
+## In your base it also saves where the enemies on your land are, and how hurt.
 func _exit_tree() -> void:
 	if not stats.is_empty():
 		_save_stats()
+	if in_base() and not enemies.is_empty():
+		_save_base()
 
 
 # --- Dungeon -----------------------------------------------------------------
@@ -178,13 +193,14 @@ func _new_floor() -> void:
 	var big := depth >= BIG_FLOOR_FIRST_DEPTH and randf() < big_floor_chance
 	if is_boss_floor():
 		big = _wish("boss_madness") > 0
+	map_origin = Vector2i.ZERO
 	map_w = BIG_FLOOR_SIZE.x if big else W
 	map_h = BIG_FLOOR_SIZE.y if big else H
 	if in_base():
 		_floor_tex = _load_art("base_floor")
 		_wall_tex = _load_art("base_wall")
 		_stairs_tex = _load_art("portal")
-		_build_base()
+		_build_base()  # its map is all the land you own
 	else:
 		# Boss caves always use the depth 1 tiles.
 		var art_depth := 1 if is_boss_floor() else depth
@@ -202,13 +218,33 @@ func _new_floor() -> void:
 			_spawn_enemies(mini(3 + depth * 2, MAX_ENEMIES) * (BIG_FLOOR_ENEMIES if big else 1))
 			for i in _madness_bosses():
 				_spawn_boss()
-	_camera.limit_right = map_w * TILE
-	_camera.limit_bottom = map_h * TILE + HUD_H  # so the bottom row isn't hidden under the bar
+	_fit_view()
 	_aim_camera(true)
-	_minimap.visible = big
-	_minimap.size = Vector2(map_w, map_h) * MINIMAP_TILE
-	_minimap.position = Vector2(W * TILE - _minimap.size.x - 10, 10)
+	_refresh_land_map()
 	_update_fov()
+
+
+## This floor's tiles: map_w x map_h of them from map_origin.
+func map_rect() -> Rect2i:
+	return Rect2i(map_origin, Vector2i(map_w, map_h))
+
+
+## Sets the camera's limits to this floor's edges, and shows the minimap on
+## a floor bigger than the screen.
+func _fit_view() -> void:
+	var area := map_rect()
+	_camera.limit_left = area.position.x * TILE
+	_camera.limit_top = area.position.y * TILE
+	_camera.limit_right = area.end.x * TILE
+	_camera.limit_bottom = area.end.y * TILE + HUD_H  # so the bottom row isn't hidden under the bar
+	_minimap.visible = map_w > W or map_h > H
+	_minimap.size = Vector2(area.size) * _minimap_tile()
+	_minimap.position = Vector2(W * TILE - _minimap.size.x - 10, 10)
+	_minimap.queue_redraw()
+
+
+func _minimap_tile() -> int:
+	return BASE_MINIMAP_TILE if in_base() else MINIMAP_TILE
 
 
 func is_boss_floor() -> bool:
@@ -219,13 +255,16 @@ func in_base() -> bool:
 	return depth == 0
 
 
-## Bigger than the screen, so the camera follows you and there's a minimap.
+## A dungeon floor bigger than the screen, so the camera follows you and
+## there's a minimap. (Your base can be too, once you buy land.)
 func is_big_floor() -> bool:
-	return map_w > W or map_h > H
+	return not in_base() and (map_w > W or map_h > H)
 
 
 func _process(_delta: float) -> void:
 	_aim_camera()
+	if not _drawn.encloses(_view_tiles(1)):
+		queue_redraw()  # the camera glided past what _draw drew
 	if _minimap.visible:
 		# Fade the minimap while you're walking behind it.
 		var on_screen := get_global_transform_with_canvas() * Vector2(player.grid_pos * TILE + Vector2i(TILE, TILE) / 2)
@@ -242,16 +281,53 @@ func _aim_camera(snap := false) -> void:
 		_camera.force_update_scroll()
 
 
-## The base: Base.LAYOUT, plus the trees you've chopped down and the walls
-## you've built or taken down there, and your wood.
+## The base: Base.LAYOUT and the land you bought around it, plus the trees
+## you've chopped down and the walls you've built or taken down there, your
+## wood, and the enemies still on your land.
 ## The portal is this floor's stairs, so stepping on it takes you to depth 1.
 func _build_base() -> void:
 	floor_cells.clear()
 	rooms.clear()
-	for y in map_h:
-		for x in map_w:
+	var changes := Base.load_changes(base_save_path)
+	land = changes.plots
+	_fit_land()
+	for p in Base.owned(land):
+		_lay_plot(p)
+	for c in changes.chopped:
+		if Base.tile(c, land) == "T":
+			base_props.erase(c)
+			floor_cells[c] = true
+	for c in changes.placed:  # after chopping: a wall can stand where a tree was
+		if Base.tile(c, land) in [".", "T"] and not base_props.has(c):
+			floor_cells.erase(c)
+	for c in changes.removed:
+		if Base.tile(c, land) == "#":
+			floor_cells[c] = true
+	wood = changes.wood
+	_build_astar()
+	_light_land()
+	for saved in changes.enemies:
+		_restore_enemy(saved)
+
+
+## The base's map covers all the land you own, so it grows as you buy plots.
+func _fit_land() -> void:
+	var area := Base.plot_rect(Base.HOME)
+	for p in land:
+		area = area.merge(Base.plot_rect(p))
+	map_origin = area.position
+	map_w = area.size.x
+	map_h = area.size.y
+
+
+## Puts plot `p` on the map: its floor, walls, trees, water, the campfire,
+## the portal and the spot where you appear.
+func _lay_plot(p: Vector2i) -> void:
+	var area := Base.plot_rect(p)
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
 			var c := Vector2i(x, y)
-			var ch := Base.tile(c)
+			var ch := Base.tile(c, land)
 			if Base.PROPS.has(ch):
 				base_props[c] = Base.PROPS[ch]
 			elif ch != "#":
@@ -260,19 +336,42 @@ func _build_base() -> void:
 				player.place(c)
 			elif ch == "O":
 				stairs = c
-	var changes := Base.load_changes(base_save_path)
-	for c in changes.chopped:
-		if Base.tile(c) == "T":
-			base_props.erase(c)
-			floor_cells[c] = true
-	for c in changes.placed:  # after chopping: a wall can stand where a tree was
-		if Base.tile(c) in [".", "T"] and not base_props.has(c):
-			floor_cells.erase(c)
-	for c in changes.removed:
-		if Base.tile(c) == "#":
-			floor_cells[c] = true
-	wood = changes.wood
-	_build_astar()
+
+
+## No fog at home: all the land you own is lit.
+func _light_land() -> void:
+	visible_cells.clear()
+	for p in Base.owned(land):
+		var area := Base.plot_rect(p)
+		for y in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				visible_cells[Vector2i(x, y)] = true
+	seen_cells.merge(visible_cells)
+
+
+## An enemy on your land from the base save, where it was and as hurt as it
+## was. Skipped if that spot isn't open ground on land you bought.
+func _restore_enemy(saved: Dictionary) -> void:
+	var kind := Enemy.kind_named(saved.kind)
+	var cell: Vector2i = saved.cell
+	var p := Base.plot_of(cell)
+	if kind.is_empty() or p == Base.HOME or not land.has(p) or not floor_cells.has(cell) or _enemy_at(cell) != null:
+		return
+	var e := Enemy.new()
+	e.setup(kind, saved.depth)
+	if saved.elite:
+		e.make_elite()
+	e.hp = mini(saved.hp, e.max_hp)
+	_add_enemy(e, cell)
+
+
+## The enemies on your land, the way the base save keeps them.
+func _enemy_saves() -> Array:
+	var saves := []
+	for e in enemies:
+		if e.is_alive() and e.kind_name != "":
+			saves.append({kind = e.kind_name, depth = e.stat_depth, elite = e.elite, hp = e.hp, cell = [e.grid_pos.x, e.grid_pos.y]})
+	return saves
 
 
 ## Non-overlapping rectangular rooms, chained left to right by L-shaped
@@ -316,12 +415,13 @@ func _carve_cave() -> void:
 
 ## Pathfinding grid for enemies: walls are solid.
 func _build_astar() -> void:
-	astar.region = Rect2i(0, 0, map_w, map_h)
+	var area := map_rect()
+	astar.region = area
 	astar.cell_size = Vector2(1, 1)
 	astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	astar.update()
-	for x in map_w:
-		for y in map_h:
+	for x in range(area.position.x, area.end.x):
+		for y in range(area.position.y, area.end.y):
 			astar.set_point_solid(Vector2i(x, y), not floor_cells.has(Vector2i(x, y)))
 
 
@@ -338,22 +438,19 @@ func _carve_corridor(a: Vector2i, b: Vector2i) -> void:
 
 ## Recomputes what the player can see and hides enemies outside it.
 func _update_fov() -> void:
-	visible_cells.clear()
 	var p := player.grid_pos
 	if in_base():
-		# No fog at home.
-		for x in map_w:
-			for y in map_h:
-				visible_cells[Vector2i(x, y)] = true
-		seen_cells.merge(visible_cells)
+		pass  # no fog at home: all your land stays lit (see _light_land)
 	elif player.night_vision:
 		# Night Vision: every floor tile and the walls around it are lit.
+		visible_cells.clear()
 		for c in floor_cells:
 			for x in range(c.x - 1, c.x + 2):
 				for y in range(c.y - 1, c.y + 2):
 					visible_cells[Vector2i(x, y)] = true
 		seen_cells.merge(visible_cells)
 	else:
+		visible_cells.clear()
 		for x in range(maxi(0, p.x - SIGHT), mini(map_w, p.x + SIGHT + 1)):
 			for y in range(maxi(0, p.y - SIGHT), mini(map_h, p.y + SIGHT + 1)):
 				var c := Vector2i(x, y)
@@ -440,13 +537,26 @@ func _boss():
 	return null
 
 
+## The tiles on screen, plus `margin` tiles around it, on this floor.
+func _view_tiles(margin: int) -> Rect2i:
+	var screen := get_viewport_rect().size
+	var corner := Vector2i(((_camera.get_screen_center_position() - screen / 2) / TILE).floor())
+	var size := Vector2i((screen / TILE).ceil()) + Vector2i.ONE
+	return Rect2i(corner, size).grow(margin).intersection(map_rect())
+
+
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, Vector2(map_w * TILE, map_h * TILE)), Color.BLACK)
+	var whole := map_rect()
+	draw_rect(Rect2(Vector2(whole.position * TILE), Vector2(whole.size * TILE)), Color.BLACK)
+	# Only what's on screen and a little around it, so big maps stay fast
+	# (_process redraws when the camera gets past it).
+	var area := _view_tiles(DRAW_MARGIN)
+	_drawn = area
 	# All the floor first, then all the walls: tiles that share a texture are
 	# drawn together, which keeps big floors fast.
 	for walls in [false, true]:
-		for x in map_w:
-			for y in map_h:
+		for x in range(area.position.x, area.end.x):
+			for y in range(area.position.y, area.end.y):
 				var c := Vector2i(x, y)
 				if not seen_cells.has(c):
 					continue
@@ -459,13 +569,15 @@ func _draw() -> void:
 				else:
 					var col: Color
 					if in_base():
-						col = Color(0.3, 0.46, 0.26) if is_floor else Color(0.45, 0.34, 0.23)
+						col = LAND_COLORS.floor if is_floor else LAND_COLORS.wall
 					else:
 						col = Color(0.16, 0.16, 0.2) if is_floor else Color(0.05, 0.05, 0.07)
 					draw_rect(Rect2(Vector2(c * TILE), Vector2(TILE - 1, TILE - 1)), col)
 	for c in base_props:
-		if seen_cells.has(c):
+		if area.has_point(c) and seen_cells.has(c):
 			_draw_prop(base_props[c], c)
+	if in_base():
+		_draw_land_for_sale(area)
 	if well.x >= 0 and seen_cells.has(well):
 		_draw_well()
 	if hook.x >= 0 and seen_cells.has(hook):
@@ -498,26 +610,24 @@ func _draw() -> void:
 					draw_texture_rect(_coin_tex, r, false)
 				else:
 					draw_circle(r.get_center(), COIN_SIZE / 2.0, GOLD)
-	for c in seen_cells:
-		if not visible_cells.has(c):
-			draw_rect(Rect2(Vector2(c * TILE), Vector2(TILE, TILE)), Color(0, 0, 0, 0.6))
+	# Explored but out of sight: dimmed.
+	for x in range(area.position.x, area.end.x):
+		for y in range(area.position.y, area.end.y):
+			var c := Vector2i(x, y)
+			if seen_cells.has(c) and not visible_cells.has(c):
+				draw_rect(Rect2(Vector2(c * TILE), Vector2(TILE, TILE)), Color(0, 0, 0, 0.6))
 	# A boss attack that's winding up: the tiles it will hit next.
 	for e in enemies:
 		for c in e.danger:
 			if seen_cells.has(c):
 				draw_rect(Rect2(Vector2(c * TILE), Vector2(TILE, TILE)), Color(e.danger_color, 0.35))
-	_danger_layer.queue_redraw()
+	_overlay.queue_redraw()
 	if breaking:
 		# Break Wall: outline the walls next to you that can be smashed.
 		for dir in DIRS:
 			var c: Vector2i = player.grid_pos + dir
 			if not floor_cells.has(c) and _can_break(c):
 				draw_rect(Rect2(Vector2(c * TILE) + Vector2(1, 1), Vector2(TILE - 2, TILE - 2)), GOLD, false, 2)
-	if _can_build(_build_hover):
-		# Base: outline the tile a click would build on or clear, in red when
-		# you don't have the wood for a wall there.
-		var short := floor_cells.has(_build_hover) and wood < Base.WALL_COST
-		draw_rect(Rect2(Vector2(_build_hover * TILE) + Vector2(1, 1), Vector2(TILE - 2, TILE - 2)), Color(0.9, 0.3, 0.25) if short else GOLD, false, 2)
 
 
 ## The wishing well: art/well.png if it exists (darker once you've made your
@@ -553,6 +663,27 @@ func _draw_hook() -> void:
 		draw_line(mid + Vector2(-10, 6), mid + Vector2(-10, 1), col, width)
 
 
+## Land you don't own yet that's inside your base's map (when your land
+## makes an L): dark ground, saying it's for sale. The sign is on each
+## quarter of the plot, so some of it shows from wherever you stand.
+func _draw_land_for_sale(area: Rect2i) -> void:
+	var price := Base.price(land)
+	var ink := Color(0.8, 0.8, 0.75, 0.6)
+	for p in Base.PLOT_NAMES:
+		var plot := Base.plot_rect(p)
+		if land.has(p) or not map_rect().encloses(plot) or not plot.intersects(area):
+			continue
+		draw_rect(Rect2(Vector2(plot.position * TILE), Vector2(plot.size * TILE)), Color(0.04, 0.06, 0.04))
+		if not Base.can_buy(p, land):
+			continue
+		var half := plot.size / 2
+		for corner in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+			var quarter := Rect2i(plot.position + corner * half, half)
+			var left := Vector2(quarter.position.x, quarter.get_center().y) * TILE
+			draw_string(ThemeDB.fallback_font, left + Vector2(0, -4), "Land for sale", HORIZONTAL_ALIGNMENT_CENTER, quarter.size.x * TILE, 20, ink)
+			draw_string(ThemeDB.fallback_font, left + Vector2(0, 18), "%d wood, at the campfire" % price, HORIZONTAL_ALIGNMENT_CENTER, quarter.size.x * TILE, 14, ink)
+
+
 ## Trees, water and the campfire in the base: their art if it exists, else
 ## simple shapes on the grass.
 func _draw_prop(prop: String, c: Vector2i) -> void:
@@ -564,9 +695,9 @@ func _draw_prop(prop: String, c: Vector2i) -> void:
 	match prop:
 		"tree":
 			draw_rect(Rect2(mid + Vector2(-3, 3), Vector2(6, 11)), Color(0.36, 0.24, 0.13))
-			draw_circle(mid + Vector2(0, -3), 11, Color(0.11, 0.32, 0.14))
+			draw_circle(mid + Vector2(0, -3), 11, LAND_COLORS.tree)
 		"water":
-			draw_rect(Rect2(Vector2(c * TILE), Vector2(TILE - 1, TILE - 1)), Color(0.17, 0.4, 0.75))
+			draw_rect(Rect2(Vector2(c * TILE), Vector2(TILE - 1, TILE - 1)), LAND_COLORS.water)
 			draw_line(mid + Vector2(-9, -4), mid + Vector2(-2, -4), Color(0.55, 0.75, 1), 2)
 			draw_line(mid + Vector2(2, 5), mid + Vector2(9, 5), Color(0.55, 0.75, 1), 2)
 		"campfire":
@@ -577,29 +708,75 @@ func _draw_prop(prop: String, c: Vector2i) -> void:
 
 
 ## Frames around the boss attack tiles, drawn over the units, so you can see
-## when you're standing in one.
-func _draw_danger_frames() -> void:
+## when you're standing in one. In the base, the tile a click would build on
+## or clear, in red when you don't have the wood for a wall there.
+func _draw_overlay() -> void:
 	for e in enemies:
 		for c in e.danger:
 			if seen_cells.has(c):
-				_danger_layer.draw_rect(Rect2(Vector2(c * TILE) + Vector2(1, 1), Vector2(TILE - 2, TILE - 2)), Color(e.danger_color, 0.9), false, 2)
+				_overlay.draw_rect(Rect2(Vector2(c * TILE) + Vector2(1, 1), Vector2(TILE - 2, TILE - 2)), Color(e.danger_color, 0.9), false, 2)
+	if _can_build(_build_hover):
+		var short := floor_cells.has(_build_hover) and wood < Base.WALL_COST
+		_overlay.draw_rect(Rect2(Vector2(_build_hover * TILE) + Vector2(1, 1), Vector2(TILE - 2, TILE - 2)), Color(0.9, 0.3, 0.25) if short else GOLD, false, 2)
 
 
 ## The minimap on big floors: the floor you've explored, the stairs, the
 ## shopkeeper, the wishing well and the light hook once they're on your map
-## (see _floor_cleared), and you.
+## (see _floor_cleared), and you. In a base bigger than the screen: your land
+## (see _refresh_land_map), the enemies on it, and you.
 func _draw_minimap() -> void:
-	var px := MINIMAP_TILE
+	var px := _minimap_tile()
 	_minimap.draw_rect(Rect2(Vector2.ZERO, _minimap.size), Color(0, 0, 0, 0.6))
-	for c in seen_cells:
-		if floor_cells.has(c):
-			_minimap.draw_rect(Rect2(Vector2(c * px), Vector2(px, px)), Color(0.6, 0.6, 0.68))
-	for mark in [[stairs, Color(0.95, 0.8, 0.2)], [shop, Color(0.75, 0.5, 1)], [well, Color(0.3, 0.8, 1)], [hook, Color(0.5, 1, 0.55)]]:
-		var c: Vector2i = mark[0]
-		if c.x >= 0 and seen_cells.has(c):
-			_minimap.draw_rect(Rect2(Vector2(c * px) - Vector2(px, px) / 2, Vector2(px, px) * 2), mark[1])
-	_minimap.draw_circle(Vector2(player.grid_pos * px) + Vector2(px, px) / 2, px, Color.WHITE)
+	if in_base():
+		if _land_tex:
+			_minimap.draw_texture_rect(_land_tex, Rect2(Vector2.ZERO, _minimap.size), false)
+		for e in enemies:
+			_minimap.draw_rect(Rect2(Vector2((e.grid_pos - map_origin) * px), Vector2(px, px)), LAND_COLORS.enemy)
+	else:
+		for c in seen_cells:
+			if floor_cells.has(c):
+				_minimap.draw_rect(Rect2(Vector2(c * px), Vector2(px, px)), Color(0.6, 0.6, 0.68))
+		for mark in [[stairs, Color(0.95, 0.8, 0.2)], [shop, Color(0.75, 0.5, 1)], [well, Color(0.3, 0.8, 1)], [hook, Color(0.5, 1, 0.55)]]:
+			var c: Vector2i = mark[0]
+			if c.x >= 0 and seen_cells.has(c):
+				_minimap.draw_rect(Rect2(Vector2(c * px) - Vector2(px, px) / 2, Vector2(px, px) * 2), mark[1])
+	_minimap.draw_circle(Vector2((player.grid_pos - map_origin) * px) + Vector2(px, px) / 2, px, Color.WHITE)
 	_minimap.draw_rect(Rect2(Vector2.ZERO, _minimap.size), Color(1, 1, 1, 0.4), false, 1)
+
+
+## The minimap's picture of your base (when it's bigger than the screen).
+## Redrawn when the land changes: a tree chopped, a wall built or broken, or
+## a plot bought.
+func _refresh_land_map() -> void:
+	_land_tex = ImageTexture.create_from_image(_land_image(map_rect())) if in_base() and _minimap.visible else null
+	_minimap.queue_redraw()
+
+
+## A picture of `area` of your base, one pixel per tile, for the minimap and
+## the campfire. Land you don't own is see-through. With `units`, the
+## enemies on it are red and you're white.
+func _land_image(area: Rect2i, units := false) -> Image:
+	var img := Image.create(area.size.x, area.size.y, false, Image.FORMAT_RGBA8)
+	for y in area.size.y:
+		for x in area.size.x:
+			img.set_pixel(x, y, _land_color(area.position + Vector2i(x, y)))
+	if units:
+		for e in enemies:
+			if area.has_point(e.grid_pos):
+				img.set_pixelv(e.grid_pos - area.position, LAND_COLORS.enemy)
+		if area.has_point(player.grid_pos):
+			img.set_pixelv(player.grid_pos - area.position, Color.WHITE)
+	return img
+
+
+func _land_color(c: Vector2i) -> Color:
+	if Base.tile(c, land) == "":
+		return Color.TRANSPARENT
+	if c == stairs:
+		return LAND_COLORS.portal
+	if base_props.has(c):
+		return LAND_COLORS[base_props[c]]
+	return LAND_COLORS.floor if floor_cells.has(c) else LAND_COLORS.wall
 
 
 ## Tile art for depth `d`: <name>_<d>.png, else the nearest shallower
@@ -622,11 +799,13 @@ func _load_art(art_name: String) -> Texture2D:
 # --- Input & turn loop -------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouse and event.position.y >= H * TILE:
+		return  # the bar at the bottom covers the map there
 	if event is InputEventMouseMotion and in_base():
 		var cell := _mouse_cell()
 		if cell != _build_hover:
 			_build_hover = cell
-			queue_redraw()
+			_overlay.queue_redraw()  # just the outline, not the whole map
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if in_base():
@@ -715,6 +894,8 @@ func _player_step(dir: Vector2i) -> bool:
 ## light hook brought you up.
 func _descend() -> void:
 	var from_base := in_base()
+	if from_base and not enemies.is_empty():
+		_save_base()  # where the enemies on your land are, and how hurt
 	if from_base and return_depth > 0:
 		depth = return_depth
 	else:
@@ -876,9 +1057,12 @@ func aggro_range() -> int:
 
 
 ## One step along the shortest path to `target`, unless someone is in the way.
+## In your base, enemies never leave the plot of land they came with.
 func _step_toward(e, target: Vector2i) -> void:
 	var path := astar.get_id_path(e.grid_pos, target)
 	if path.size() > 1 and not _enemy_at(path[1]) and path[1] != player.grid_pos:
+		if in_base() and Base.plot_of(path[1]) != Base.plot_of(e.grid_pos):
+			return
 		e.move_to(path[1])
 
 
@@ -1118,7 +1302,7 @@ func _maybe_spawn_hook() -> void:
 func _hook_up() -> void:
 	return_depth = depth + 1
 	depth = 0
-	player.poison_turns = 0  # nothing can hurt you at home
+	player.poison_turns = 0  # it wears off on the way up
 	player.queue_redraw()
 	_new_floor()
 	last_step = Vector2i.ZERO
@@ -1180,7 +1364,7 @@ func _aim_break_wall(key: int) -> bool:
 		var s: Dictionary = player.find_skill("break_wall")
 		s.ready_in = s.cooldown + 1
 		if in_base():
-			_save_base()
+			_land_changed()
 		_update_fov()
 		return true
 	_refresh_hud()
@@ -1188,9 +1372,12 @@ func _aim_break_wall(key: int) -> bool:
 
 
 ## Every wall can break except the map's outer wall, so you can't leave the
-## map. In the base, trees, water and the campfire can't break either.
+## map. In the base, any wall on land you own can break, but trees, water and
+## the campfire can't.
 func _can_break(cell: Vector2i) -> bool:
-	return cell.x > 0 and cell.y > 0 and cell.x < map_w - 1 and cell.y < map_h - 1 and not base_props.has(cell)
+	if in_base():
+		return Base.tile(cell, land) != "" and not base_props.has(cell)
+	return cell.x > 0 and cell.y > 0 and cell.x < map_w - 1 and cell.y < map_h - 1
 
 
 ## A few bits of stone that burst out of a smashed wall (or wood chips, in
@@ -1233,19 +1420,19 @@ func _build_at(cell: Vector2i) -> bool:
 		floor_cells[cell] = true
 		_rubble(cell)
 	astar.set_point_solid(cell, not floor_cells.has(cell))
-	_save_base()
+	_land_changed()
 	_refresh_hud()
 	queue_redraw()
 	return true
 
 
-## Walls go on open ground, but not where you stand, on the portal or on the
-## spot where you appear. Any wall can come down. Trees (until you chop them
-## down), water and the campfire stay put.
+## Walls go on open ground on land you own, but not where you or an enemy
+## stands, on the portal or on the spot where you appear. Any wall can come
+## down. Trees (until you chop them down), water and the campfire stay put.
 func _can_build(cell: Vector2i) -> bool:
-	if not in_base() or Base.tile(cell) in ["", "@", "O"] or base_props.has(cell):
+	if not in_base() or Base.tile(cell, land) in ["", "@", "O"] or base_props.has(cell):
 		return false
-	return cell != player.grid_pos
+	return cell != player.grid_pos and _enemy_at(cell) == null
 
 
 ## Walking into a tree in the base chops it down: it leaves open ground and
@@ -1260,13 +1447,20 @@ func _chop(cell: Vector2i, dir: Vector2i) -> void:
 	player.popup("+%d wood" % Base.WOOD_PER_TREE, WOOD_COLOR)
 	_rubble(cell, Color(0.5, 0.33, 0.18))
 	_log("You chop down the tree. +%d wood." % Base.WOOD_PER_TREE)
-	_save_base()
+	_land_changed()
 	queue_redraw()
 
 
+## Saves the base: the land, your wood and the enemies on your land.
 func _save_base() -> void:
-	if not Base.save_changes(base_save_path, floor_cells, base_props, wood):
+	if not Base.save_changes(base_save_path, land, floor_cells, base_props, wood, _enemy_saves()):
 		_log("Couldn't save your base.")
+
+
+## You changed your land (a tree, a wall): it's saved, and the minimap redrawn.
+func _land_changed() -> void:
+	_save_base()
+	_refresh_land_map()
 
 
 # --- Campfire ------------------------------------------------------------------
@@ -1275,7 +1469,7 @@ func _save_base() -> void:
 ## upgrades (see campfire_ui.gd). No turn passes.
 func _open_campfire() -> void:
 	state = State.CAMPFIRE
-	_campfire_ui.open(player, stats, _run_summary(), wood)
+	_campfire_ui.open(player, stats, _run_summary(), wood, _land_summary())
 
 
 ## This run so far, for Stories. A run starts when you first go down the portal.
@@ -1296,6 +1490,54 @@ func _on_cards_burned(cards: Array, gained: int) -> void:
 	_save_stats()
 	_update_fov()  # without Night Vision the fog comes back
 	_refresh_hud()
+
+
+## Your land, for the campfire's Base upgrades page: for each of the 9 plots
+## (-1, -1 to 1, 1) whether you own it or can buy it, a picture of it if it's
+## yours, and the enemies left on it, plus the next plot's price.
+func _land_summary() -> Dictionary:
+	var plots := {}
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var p := Vector2i(x, y)
+			var owned := p == Base.HOME or land.has(p)
+			plots[p] = {
+				owned = owned,
+				for_sale = Base.can_buy(p, land),
+				picture = ImageTexture.create_from_image(_land_image(Base.plot_rect(p), true)) if owned else null,
+				enemies = enemies.filter(func(e): return Base.plot_of(e.grid_pos) == p).size(),
+			}
+	return {plots = plots, price = Base.price(land)}
+
+
+## Buying plot `p` at the campfire, for wood: its trees, water and enemies
+## appear, and it's saved. The enemies are as strong as the ones on the
+## depth that matches your level now (Base.PLOT_ENEMIES).
+func _on_land_bought(p: Vector2i) -> void:
+	var price := Base.price(land)
+	if not in_base() or not Base.can_buy(p, land) or price < 0 or wood < price:
+		return
+	wood -= price
+	land[p] = Base.make_plot(p)
+	_fit_land()
+	_lay_plot(p)
+	_build_astar()
+	_light_land()
+	var strength: int = player.level
+	var corner := Base.plot_rect(p).position
+	for at in Base.plot_spawns(land[p], Base.PLOT_ENEMIES):
+		var e := Enemy.new()
+		e.setup(Enemy.random_kind(strength), strength)
+		if randf() < Enemy.elite_chance(strength):
+			e.make_elite()
+		_add_enemy(e, corner + at)
+	_save_base()
+	_fit_view()
+	_refresh_land_map()
+	_update_fov()
+	_log("You bought %s for %d wood. Its enemies are as strong as on depth %d." % [Base.plot_name(p), price, strength])
+	_refresh_hud()
+	_campfire_ui.set_land(_land_summary(), wood)
 
 
 ## Saves your stats (see stats.gd). A run in progress counts toward the most turns.
@@ -1455,7 +1697,12 @@ func _on_enemy_died(e) -> void:
 		player.heal(player.kill_heal)
 	_drop_coin(e)
 	e.queue_free()
-	if enemies.is_empty():
+	if in_base():
+		_save_base()  # enemies on your land don't come back
+		var p := Base.plot_of(e.grid_pos)
+		if not enemies.any(func(o): return Base.plot_of(o.grid_pos) == p):
+			_log("The land to the %s is safe now." % Base.PLOT_NAMES.get(p, "?"))
+	elif enemies.is_empty():
 		_floor_cleared()
 
 
@@ -1471,7 +1718,8 @@ func _on_player_died(_p) -> void:
 	if player.coins > 0:
 		_log("You lost your %d coin%s." % [player.coins, "s" if player.coins > 1 else ""])
 		player.coins = 0
-	_log("You died on depth %d at level %d. Press R to go back to your base, or Esc for the menu." % [depth, player.level])
+	var where := "in your base" if in_base() else "on depth %d" % depth
+	_log("You died %s at level %d. Press R to go back to your base, or Esc for the menu." % [where, player.level])
 	stats.last = {depth = depth, level = player.level, kills = run_kills, turns = turn, by = _hurt_by}
 	_save_stats()
 
@@ -1608,6 +1856,7 @@ func _build_hud() -> void:
 	# Minimap in the top-right corner of the map, shown on big floors.
 	_minimap = Control.new()
 	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE  # clicks go through to the map
+	_minimap.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST  # the base's picture stays sharp
 	_minimap.visible = false
 	_minimap.draw.connect(_draw_minimap)
 	layer.add_child(_minimap)
@@ -1629,6 +1878,7 @@ func _build_hud() -> void:
 	add_child(_picker)
 	_campfire_ui = CampfireUI.new()
 	_campfire_ui.burned.connect(_on_cards_burned)
+	_campfire_ui.land_bought.connect(_on_land_bought)
 	_campfire_ui.closed.connect(_on_shop_closed)
 	add_child(_campfire_ui)
 
@@ -1654,7 +1904,9 @@ func _refresh_hud() -> void:
 		if _wish(w.id) > 0:
 			wish_txt.append("%s x%d" % [w.name, _wish(w.id)])
 	var foes := ""
-	if not in_base():
+	if in_base():
+		foes = "   Enemies %d" % enemies.size() if not enemies.is_empty() else ""  # on your land
+	else:
 		var boss = _boss()
 		# A boss on its own shows its HP. Boss Madness can bring more, or other enemies along.
 		foes = "   " + ("%s %d/%d" % [boss.display_name, boss.hp, boss.max_hp] if boss and enemies.size() == 1 else "Enemies %d" % enemies.size())

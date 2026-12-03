@@ -38,7 +38,7 @@ To try a change before it's merged, go to **Current Branch → Pull Requests**, 
 
 ![Gameplay](docs/game.png)
 
-- **Your base.** Every run starts in your base. There are no enemies there. Chop down trees for wood and build walls with it. Sit by the campfire to look back on your runs. Walk into the portal to go down to depth 1. See [Your base](#your-base) and [Campfire](#campfire).
+- **Your base.** Every run starts in your base. Chop down trees for wood and build walls with it. Sit by the campfire to look back on your runs and to buy more land, which comes with enemies on it. Walk into the portal to go down to depth 1. See [Your base](#your-base) and [Campfire](#campfire).
 - **It's turn-based.** Nothing moves until you do. After each of your actions, every enemy takes its turn.
 - **Attack by walking into an enemy.** With a melee weapon or your fists, that hits for **2× your attack** (the ATK in the bar at the bottom). Holding a bow it's a plain 1× hit, since the bow does its damage by shooting.
 - **Healing.** You heal **1 HP every 10 turns** on your own, and 30% of your max HP every time you take the stairs. Cards like Second Wind, Vampiric Fangs, Bloodlust and Mend heal more.
@@ -52,7 +52,7 @@ To try a change before it's merged, go to **Current Branch → Pull Requests**, 
 - **Level up.** Kills give XP. Each level-up pauses the game and offers **3 cards**, and you pick one. Each level needs a bit more XP than the last.
 - **Dying.** The run is over and your coins are lost. Press **R** to go back to your base and start a new run, or **Esc** to go back to the menu.
 
-The bar at the bottom shows depth, turn, HP, attack, level, XP, enemies left, your weapon, skills, passives, your wishes (once you've made one) and the last few combat messages. In your base it shows your wood instead of the depth and turn. Your coins are in its top-right corner.
+The bar at the bottom shows depth, turn, HP, attack, level, XP, enemies left, your weapon, skills, passives, your wishes (once you've made one) and the last few combat messages. In your base it shows your wood instead of the depth and turn, and the enemies left on your land, if there are any. Your coins are in its top-right corner.
 
 You start with **20 HP** and **3 attack**.
 
@@ -88,7 +88,7 @@ Press **Options** on the title screen.
 
 - **Change a key.** Click a key, then press the new key for it. Each action can have two keys, and **Backspace** clears one. A key only does one thing, so if it was already in use, it moves over and the screen says where from. **Default keys** puts every key back. Your keys are saved, so they stay after you quit.
 - **Keys you can't change:** Esc, R (after dying and in the shop) and 1, 2, 3 on the level-up, shop and wishing well screens.
-- **Reset base progress.** Starts your base over: your walls, the trees you chopped down and your wood are gone, and the base is back to how it was on your first run. It asks first, and its **Yes** button only works after a 5-second countdown, so you have time to think it over. Your keys stay as they are.
+- **Reset base progress.** Starts your base over: your walls, the trees you chopped down, your wood and the land you bought are gone, and the base is back to how it was on your first run. It asks first, and its **Yes** button only works after a 5-second countdown, so you have time to think it over. Your keys stay as they are.
 
 ---
 
@@ -96,15 +96,15 @@ Press **Options** on the title screen.
 
 ![Your base](docs/base.png)
 
-Every run starts in your base, and when you die, **R** brings you back there. A [light hook](#light-hook) can also take you there in the middle of a run. It's a calm place: no enemies and no fog.
+Every run starts in your base, and when you die, **R** brings you back there. A [light hook](#light-hook) can also take you there in the middle of a run. It's a calm place with no fog, and the only enemies are on [land you buy](#buying-land).
 
 - **Chop trees.** Walk into a tree to chop it down. You get **2 wood**, and the tree leaves open ground. Chopping uses a turn, like an attack. Trees don't grow back. The bar at the bottom shows your wood.
-- **Build.** Click open ground to put a wall there for **1 wood**, and click a wall to take it down and get the wood back. Building doesn't use a turn. The gold outline shows where a click will build, and it turns red when you don't have the wood. You can't build on trees, water, the campfire, the portal, where you stand, or the spot where you appear.
-- **It's saved.** Your walls, the trees you've chopped down and your wood stay after you die and after you quit the game. In the browser version on itch.io they're saved in your browser. Private windows and clearing your browsing data lose them. To start your base over, use **Reset base progress** in [Options](#options).
-- **Sit by the campfire.** Walk into it to see your stats and burn cards for wood. See [Campfire](#campfire).
+- **Build.** Click open ground to put a wall there for **1 wood**, and click a wall to take it down and get the wood back. Building doesn't use a turn. The gold outline shows where a click will build, and it turns red when you don't have the wood. You can't build on trees, water, the campfire, the portal, an enemy, where you stand, or the spot where you appear.
+- **It's saved.** Your walls, the trees you've chopped down, your wood and your land (with the enemies still on it) stay after you die and after you quit the game. In the browser version on itch.io they're saved in your browser. Private windows and clearing your browsing data lose them. To start your base over, use **Reset base progress** in [Options](#options).
+- **Sit by the campfire.** Walk into it to see your stats, burn cards for wood and buy more land. See [Campfire](#campfire).
 - **Go down.** Walk into the portal between the four stones to start the run on depth 1, or to go back to your run after a light hook.
 
-Buying the land around your base comes next. More is planned later, like people to meet and crafting.
+More is planned later, like people to meet and crafting.
 
 ---
 
@@ -116,11 +116,26 @@ Walk into the campfire in your base to sit by it. It doesn't use a turn. Pick on
 
 - **Stories.** Your stats: this run so far (your level, deepest depth, kills, turns and coins), your best run (deepest depth, highest level, most kills, most turns), all your runs together (runs, enemies killed, bosses beaten, coins found, wishes made, trees chopped and cards burned), and how your last run ended and what killed you. They're saved, so they stay after you quit. Runs from before the campfire was added aren't counted.
 - **Burn cards.** Pick cards you hold and throw them into the fire for wood: **1** for a common card, **2** for a rare, **3** for an epic and **5** for a legendary. Each copy of a passive and each skill upgrade is its own card. A burned card is gone for the rest of the run, and so is what it did (healing it gave you stays). Burn your last copy of a skill to free its slot. Your cards only last for one run, so this is for when a [light hook](#light-hook) brings you home in the middle of one.
-- **Base upgrades.** Buying the land around your base. Coming soon.
+- **Base upgrades.** A map of your land, 3 × 3 screens with your base in the middle, where you buy more of it. See [Buying land](#buying-land).
 
 ![Your stats in Stories](docs/campfire-stories.png)
 
 ![Picking cards to burn](docs/campfire-burn.png)
+
+### Buying land
+
+![Buying land at the campfire](docs/land.png)
+
+Your base is the middle of a 3 × 3 map of land, and **Base upgrades** at the campfire shows all of it. Each piece of land is one screen, as big as your base.
+
+- **Buy it with wood.** Click land that's for sale, then the **Buy** button. The first piece costs **50 wood**, then **100**, **250**, **500**, **1000**, **2500**, **5000** and **10000**. You can only buy land next to land you already own, so you can always walk onto it.
+- **What's on it.** Each new piece of land is different: open ground with one or two ponds, clumps of trees, and forest along the outer edge of your land. Chop trees and build on it like on the rest of your base.
+- **Enemies.** New land comes with **6 enemies**, as strong as the ones on the depth that matches your level when you buy it (at level 4, the ones on depth 4). So land bought on a [light hook](#light-hook) visit in the middle of a run has tougher enemies, and from level 9 some are elites. They give XP and drop coins as usual, and dying to them ends your run like any other death.
+- **They stay on their land.** Enemies never leave the land they came with, so the middle of your base stays safe. They can still hit you from just across its edge, though, and archers shoot over it. Once killed they're gone for good. The ones still alive are saved where they stand and as hurt as they are, so they're still there on your next run.
+- **A bigger map.** Once your land is more than one screen, the map follows you and a minimap in the corner shows all of it, with enemies as red dots. Land you don't own yet is dark, with its price on it.
+- **It's saved** with the rest of your base. **Reset base progress** in [Options](#options) takes your land back.
+
+![Your base with land bought to the north and west](docs/land-base.png)
 
 ---
 
@@ -356,8 +371,8 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/options_ui.gd` | The Options screen: changing keys, and resetting the base (`RESET_WAIT` is the countdown before it works) |
 | `scripts/keybinds.gd` | The keys you can change (`ACTIONS`, with their defaults), and saving them |
 | `scripts/scroll.gd` | The parchment scroll that the title screen and Options are drawn on |
-| `scenes/main.tscn`, `scripts/main.gd` | The base (chopping trees, building walls), dungeon generation (rooms, big floors, and caves on boss floors), the camera and minimap, fog of war, turn loop, combat, weapons, skills, coins, shop, wishing well and what the wishes change, light hook, HUD |
-| `scripts/base.gd` | The base's starting map (`LAYOUT`, one character per tile), the wood a tree gives (`WOOD_PER_TREE`) and a wall costs (`WALL_COST`), and saving what players change |
+| `scenes/main.tscn`, `scripts/main.gd` | The base (chopping trees, building walls, buying land and its enemies), dungeon generation (rooms, big floors, and caves on boss floors), the camera and minimap, fog of war, turn loop, combat, weapons, skills, coins, shop, wishing well and what the wishes change, light hook, HUD |
+| `scripts/base.gd` | The base's starting map (`LAYOUT`, one character per tile), the wood a tree gives (`WOOD_PER_TREE`) and a wall costs (`WALL_COST`), the land around it (its prices are `PLOT_PRICES`, its enemies `PLOT_ENEMIES`, and `make_plot()` makes it), and saving what players change |
 | `scripts/unit.gd` | Shared grid unit: HP, drawing, damage, movement |
 | `scripts/player.gd` | XP, levels and the stats cards change |
 | `scripts/enemy.gd` | Enemy types (`KINDS`), depth scaling, the tougher mix deeper down (`random_kind`) and elites |
@@ -367,12 +382,12 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/shop_ui.gd` | The shop screen. Prices are in `PRICES`, the reroll cost in `REROLL_PRICE` |
 | `scripts/wishes.gd` | The wishes at the wishing well (`POOL`) and their numbers: the XP per wish (`REWARD`), the extra HP and attack (`STRENGTH`) and the boss chance on normal floors (`BOSS_CHANCE`) |
 | `scripts/well_ui.gd` | The wishing well screen |
-| `scripts/campfire_ui.gd` | The campfire screen: Stories, burning cards (the wood for each rarity is `BURN_WOOD`) and base upgrades |
+| `scripts/campfire_ui.gd` | The campfire screen: Stories, burning cards (the wood for each rarity is `BURN_WOOD`) and base upgrades (the map of your land, and buying more) |
 | `scripts/stats.gd` | Your stats over every run (`START` lists them), and saving them |
 | `tools/sim.gd` | Headless bot that plays random turns (smoke test) |
-| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards) and that burning any card undoes it, then applies every card and fires every skill on a depth-3 floor |
+| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards), that burning any card undoes it, buying land (prices, where you can buy, the map and minimap, the land's enemies staying on it, being saved and killed, building on it), then applies every card and fires every skill on a depth-3 floor |
 
-**Changing the base:** edit `LAYOUT` in `scripts/base.gd`. The key is at the top of the file. Only what players change is saved (the trees they chopped down, the walls they built or took down, and their wood), so edits to `LAYOUT` reach everyone's base. To start your own base over, use **Reset base progress** in Options.
+**Changing the base:** edit `LAYOUT` in `scripts/base.gd`. The key is at the top of the file. `LAYOUT` is the middle of the land, and the land around it is made at random when it's bought (`make_plot()`). Only what players change is saved (the trees they chopped down, the walls they built or took down, their wood, and the land they bought with the enemies still on it), so edits to `LAYOUT` reach everyone's base. To start your own base over, use **Reset base progress** in Options.
 **Keys:** the actions you can change, with their default keys, are `ACTIONS` in `scripts/keybinds.gd`. Each player's keys are saved in `dungeons_to_the_bottom_keys.json` in Godot's user data folder (in Godot: **Project → Open User Data Folder**). To add an action, add it to `ACTIONS` and handle it in `_unhandled_input()` in `scripts/main.gd`.
 **Adding an enemy:** add a line to `KINDS` in `scripts/enemy.gd`. The optional keys are `actions`, `range`, `slow` and `poison`.
 **Big floors:** `BIG_FLOOR_SIZE`, `BIG_FLOOR_CHANCE`, `BIG_FLOOR_FIRST_DEPTH` and `BIG_FLOOR_ENEMIES` at the top of `scripts/main.gd` set how big they are, how often they come, from which depth, and how many more enemies they have.

@@ -92,7 +92,7 @@ func _build_confirm() -> void:
 	var box := _column(Scroll.inside(panel), 12)
 	_confirm.add_child(box)
 	box.add_child(Scroll.label("Reset your base?", 28))
-	box.add_child(_wrapped("Your walls, chopped trees and wood will be gone for good, and your base goes back to how it was on your first run.", 17, Scroll.INK))
+	box.add_child(_wrapped("Your walls, chopped trees, wood and the land you bought will be gone for good, and your base goes back to how it was on your first run.", 17, Scroll.INK))
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 40)
@@ -247,7 +247,7 @@ func _update_yes() -> void:
 	_yes.text = "Yes, reset (%d)" % ceili(_wait_left) if _wait_left > 0 else "Yes, reset my base"
 
 
-## The Yes button: the base goes back to Base.LAYOUT, with no wood.
+## The Yes button: the base goes back to Base.LAYOUT, with no wood and no land around it.
 func _reset_base() -> void:
 	if not _confirm.visible or _wait_left > 0:
 		return
