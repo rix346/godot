@@ -1,69 +1,54 @@
 extends Control
-## Title screen: game name plus Play / Credits / Exit inside art/menu_panel.png.
-## Built in code like the rest of the UI. Edit CREDITS to change the credits.
+## Title screen: game name plus Play / Options / Credits / Exit on the scroll
+## from art/menu_panel.png (see scroll.gd). Built in code like the rest of the
+## UI. Options is options_ui.gd. Edit CREDITS to change the credits.
+
+const Scroll := preload("res://scripts/scroll.gd")
+const Keybinds := preload("res://scripts/keybinds.gd")
+const OptionsUI := preload("res://scripts/options_ui.gd")
 
 const GAME_SCENE := "res://scenes/main.tscn"
 const TITLE := "Dungeons: To The Bottom"
 const CREDITS := "Programmer & Game\nRihards Strazds\n\nArt & Game\nSvjatoslavs Boronins"
-const INK := Color(0.27, 0.16, 0.12)
-const INK_HOVER := Color(0.62, 0.22, 0.12)
-const PANEL_SCALE := 5
 
+var _menu: Control  # the game's name and the scroll, hidden while Options is open
 var _buttons: VBoxContainer
 var _credits: VBoxContainer
+var _options_button: Button
+var _credits_button: Button
+var _options: OptionsUI
 
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
+	Keybinds.setup()  # so Options shows your saved keys
 	_build_background()
 
-	var title := Label.new()
-	title.text = TITLE
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.position = Vector2(0, 110)
-	title.size = Vector2(960, 80)
-	title.add_theme_font_size_override("font_size", 56)
-	title.add_theme_color_override("font_color", Color(1.0, 0.82, 0.3))
-	title.add_theme_color_override("font_outline_color", Color(0.15, 0.08, 0.05))
-	title.add_theme_constant_override("outline_size", 12)
-	add_child(title)
+	_menu = Control.new()
+	_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_menu)
+	_menu.add_child(Scroll.heading(TITLE, 56, 110))
 
-	# The scroll: drawn small as a 9-patch, then scaled up so pixels stay crisp.
-	var panel_size := Vector2(72, 64)
-	var panel_pos := Vector2((960 - panel_size.x * PANEL_SCALE) / 2, 260)
-	if ResourceLoader.exists("res://art/menu_panel.png"):
-		var bg := NinePatchRect.new()
-		bg.texture = load("res://art/menu_panel.png")
-		bg.patch_margin_left = 5
-		bg.patch_margin_right = 7
-		bg.patch_margin_top = 7
-		bg.patch_margin_bottom = 7
-		bg.position = panel_pos
-		bg.size = panel_size
-		bg.scale = Vector2(PANEL_SCALE, PANEL_SCALE)
-		add_child(bg)
-	else:
-		var bg := ColorRect.new()
-		bg.color = Color(0.93, 0.85, 0.68)
-		bg.position = panel_pos
-		bg.size = panel_size * PANEL_SCALE
-		add_child(bg)
+	var panel := Rect2(300, 250, 360, 360)
+	_menu.add_child(Scroll.make(panel))
+	_buttons = _column(Scroll.inside(panel))
+	_buttons.add_child(_button("Play", _on_play))
+	_options_button = _button("Options", _on_options)
+	_buttons.add_child(_options_button)
+	_credits_button = _button("Credits", _on_credits)
+	_buttons.add_child(_credits_button)
+	_buttons.add_child(_button("Exit", _on_exit))
 
-	# Content area inside the scroll's rolled top and bottom edges.
-	var inner := Rect2(panel_pos + Vector2(30, 45), panel_size * PANEL_SCALE - Vector2(65, 90))
-	_buttons = _column(inner)
-	for b in [["Play", _on_play], ["Credits", _on_credits], ["Exit", _on_exit]]:
-		_buttons.add_child(_button(b[0], b[1]))
-
-	_credits = _column(inner)
-	var text := Label.new()
-	text.text = CREDITS
-	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	text.add_theme_font_size_override("font_size", 17)
-	text.add_theme_color_override("font_color", INK)
+	_credits = _column(Scroll.inside(panel))
+	var text := Scroll.label(CREDITS, 17)
 	_credits.add_child(text)
 	_credits.add_child(_button("Back", _on_back))
 	_credits.hide()
+
+	_options = OptionsUI.new()
+	_options.closed.connect(_on_options_closed)
+	add_child(_options)
 
 	_buttons.get_child(0).grab_focus.call_deferred()
 
@@ -88,27 +73,26 @@ func _column(rect: Rect2) -> VBoxContainer:
 	box.size = rect.size
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 10)
-	add_child(box)
+	_menu.add_child(box)
 	return box
 
 
 func _button(text: String, on_press: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.flat = true
-	b.add_theme_font_size_override("font_size", 30)
-	b.add_theme_color_override("font_color", INK)
-	b.add_theme_color_override("font_hover_color", INK_HOVER)
-	b.add_theme_color_override("font_focus_color", INK_HOVER)
-	b.add_theme_color_override("font_pressed_color", INK_HOVER)
-	b.add_theme_color_override("font_hover_pressed_color", INK_HOVER)
-	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	b.pressed.connect(on_press)
-	return b
+	return Scroll.button(text, 30, on_press)
 
 
 func _on_play() -> void:
 	get_tree().change_scene_to_file(GAME_SCENE)
+
+
+func _on_options() -> void:
+	_menu.hide()
+	_options.open()
+
+
+func _on_options_closed() -> void:
+	_menu.show()
+	_options_button.grab_focus()
 
 
 func _on_credits() -> void:
@@ -120,7 +104,7 @@ func _on_credits() -> void:
 func _on_back() -> void:
 	_credits.hide()
 	_buttons.show()
-	_buttons.get_child(1).grab_focus()
+	_credits_button.grab_focus()
 
 
 func _on_exit() -> void:
