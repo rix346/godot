@@ -482,8 +482,8 @@ func _pick_plot(p: Vector2i) -> void:
 	elif p == Base.HOME:
 		_note.text = "This is your base."
 	elif plot.owned:
-		var left := "It's safe." if plot.enemies == 0 else "An enemy is still there." if plot.enemies == 1 else "%d enemies are still there." % plot.enemies
-		_note.text = "%s is yours. %s" % [called, left]
+		var left := ", and its enemies are all dead." if plot.enemies == 0 else ". One of its enemies is still alive." if plot.enemies == 1 else ". %d of its enemies are still alive." % plot.enemies
+		_note.text = "%s is yours%s" % [called, left]
 	else:
 		_note.text = "You can only buy land next to land you own."
 	_show_chosen()

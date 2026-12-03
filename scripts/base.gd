@@ -1,6 +1,6 @@
 extends RefCounted
 ## Your base: where every run starts. No fog, and you can build. The only
-## enemies are on land you buy (see below).
+## enemies come with land you buy (see below).
 ## LAYOUT is the starting map (drawn by Rihards), one character per tile:
 ##   .  floor              #  wall (players can take it down)
 ##   T  tree (walk into it to chop it down for wood)
@@ -15,6 +15,8 @@ extends RefCounted
 ## of LAYOUT. The 8 around it are bought with wood at the campfire
 ## (PLOT_PRICES), each next to land you already own. A bought plot gets random
 ## trees and water (make_plot), which are saved, and PLOT_ENEMIES enemies.
+## They can follow you anywhere on your land, but each one belongs to the plot
+## it came with, and is back inside it (inner_rect) when the base loads.
 ## Cells count from LAYOUT's top-left corner, so the plots to the west and
 ## north have negative cells.
 
@@ -198,6 +200,12 @@ static func _all_connected(grid: Array) -> bool:
 	return reached.size() == dry.size()
 
 
+## The part of plot `p` at least SHORE tiles from its sides, where its
+## enemies start out, and where they're put back when the base loads.
+static func inner_rect(p: Vector2i) -> Rect2i:
+	return plot_rect(p).grow(-SHORE)
+
+
 ## Up to `count` cells (counted from the plot's corner) for a new plot's
 ## enemies: on open ground, away from the plot's sides and from each other.
 static func plot_spawns(rows: Array, count: int) -> Array:
@@ -220,8 +228,9 @@ static func plot_spawns(rows: Array, count: int) -> Array:
 ## ("chopped"), the walls they built ("placed", on open ground or where a tree
 ## was), the LAYOUT walls they took down ("removed"), their wood, the plots
 ## they bought ("plots": plot -> rows, see make_plot) and the enemies still on
-## them ("enemies": {kind, depth, elite, hp, cell}). All empty, and 0 wood,
-## when there's no save yet. Anything odd in the file is skipped.
+## them ("enemies": {kind, depth, elite, hp, cell, plot}, where plot is the
+## one it came with). All empty, and 0 wood, when there's no save yet.
+## Anything odd in the file is skipped.
 static func load_changes(path: String) -> Dictionary:
 	var changes := {chopped = [], placed = [], removed = [], wood = 0, plots = {}, enemies = []}
 	if not FileAccess.file_exists(path):
@@ -252,8 +261,10 @@ static func load_changes(path: String) -> Dictionary:
 				continue
 			if typeof(v.get("depth")) not in [TYPE_INT, TYPE_FLOAT] or typeof(v.get("hp")) not in [TYPE_INT, TYPE_FLOAT]:
 				continue
+			var cell := Vector2i(int(v.cell[0]), int(v.cell[1]))
+			var came_from := Vector2i(int(v.plot[0]), int(v.plot[1])) if _is_cell(v.get("plot")) else plot_of(cell)  # saves from before "plot" was kept
 			changes.enemies.append({kind = v.kind, depth = maxi(1, int(v.depth)), elite = v.get("elite") == true,
-				hp = maxi(1, int(v.hp)), cell = Vector2i(int(v.cell[0]), int(v.cell[1]))})
+				hp = maxi(1, int(v.hp)), cell = cell, plot = came_from})
 	return changes
 
 

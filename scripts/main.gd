@@ -53,6 +53,10 @@ const HOOK_FIRST_DEPTH := 2
 const COIN_SIZE := 16  # coins on the ground are drawn at half a tile
 const GOLD := Color(1.0, 0.84, 0.3)  # coins, the shop sign, and the Break Wall and building outlines
 const WOOD_COLOR := Color(0.85, 0.62, 0.36)  # the "+2 wood" you see when a tree comes down
+## "No tile": where the stairs, shopkeeper, well and light hook are before
+## they show up. Not (-1, -1), which is a real tile in your base once you
+## own the land to the north-west.
+const NOWHERE := Vector2i(-100000, -100000)
 ## Your base without its art, and on the minimap and the campfire's map of your land.
 const LAND_COLORS := {
 	floor = Color(0.3, 0.46, 0.26), wall = Color(0.45, 0.34, 0.23), tree = Color(0.11, 0.32, 0.14),
@@ -76,16 +80,16 @@ var visible_cells := {}  # in the player's line of sight right now
 var _aim = null  # enemy picked with the mouse for a ranged weapon
 var _reticle: Line2D
 var seen_cells := {}  # explored on this floor; drawn dimmed when not visible
-var stairs := Vector2i(-1, -1)
+var stairs := NOWHERE
 var coins := {}  # Vector2i -> coins lying on that tile
-var shop := Vector2i(-1, -1)  # the shopkeeper's tile, (-1, -1) if this floor has none
+var shop := NOWHERE  # the shopkeeper's tile, NOWHERE if this floor has none
 var shop_stock: Array = []  # [{card, sold}] for sale on this floor
 var floors_without_shop := 0
-var well := Vector2i(-1, -1)  # the wishing well's tile, (-1, -1) if this floor has none
+var well := NOWHERE  # the wishing well's tile, NOWHERE if this floor has none
 var well_used := false  # one wish per well
 var well_chance := WELL_CHANCE  # the tests set 0 or 1 to choose
 var wishes := {}  # wish id -> times made this run (see wishes.gd)
-var hook := Vector2i(-1, -1)  # the light hook's tile, (-1, -1) if this floor has none
+var hook := NOWHERE  # the light hook's tile, NOWHERE if this floor has none
 var hook_chance := HOOK_CHANCE  # the tests set 0 or 1 to choose
 var return_depth := 0  # in the base during a run: the depth the portal takes you back to (0 when a new run starts)
 var breaking := false  # Break Wall is waiting for a direction
@@ -126,7 +130,7 @@ var _drawn := Rect2i()  # the tiles _draw drew last time
 var _camera: Camera2D  # follows you on big floors; on W x H floors it can't move
 var _minimap: Control  # top-right corner, on big floors only
 var _prop_tex := {}  # "tree" -> art/tree.png and so on, null where there's no file yet
-var _build_hover := Vector2i(-1, -1)  # in the base: the tile under the mouse
+var _build_hover := NOWHERE  # in the base: the tile under the mouse
 var _land_tex: ImageTexture  # the minimap's picture of your land, one pixel per tile
 
 
@@ -178,13 +182,13 @@ func _new_floor() -> void:
 	for e in enemies:
 		e.queue_free()
 	enemies.clear()
-	stairs = Vector2i(-1, -1)
+	stairs = NOWHERE
 	coins.clear()
-	shop = Vector2i(-1, -1)
+	shop = NOWHERE
 	shop_stock = []
-	well = Vector2i(-1, -1)
+	well = NOWHERE
 	well_used = false
-	hook = Vector2i(-1, -1)
+	hook = NOWHERE
 	breaking = false
 	seen_cells.clear()
 	base_props.clear()
@@ -306,7 +310,13 @@ func _build_base() -> void:
 	wood = changes.wood
 	_build_astar()
 	_light_land()
+	var wandered := []
 	for saved in changes.enemies:
+		if Base.inner_rect(saved.plot).has_point(saved.cell):
+			_restore_enemy(saved)
+		else:
+			wandered.append(saved)
+	for saved in wandered:  # after the others, so they don't take anyone's spot
 		_restore_enemy(saved)
 
 
@@ -349,20 +359,42 @@ func _light_land() -> void:
 	seen_cells.merge(visible_cells)
 
 
-## An enemy on your land from the base save, where it was and as hurt as it
-## was. Skipped if that spot isn't open ground on land you bought.
+## An enemy on your land from the base save, as hurt as it was. It's where
+## it was if that's inside the plot it came with (Base.inner_rect); one that
+## wandered off, chasing you, has gone back in, so none wait where you
+## appear. Skipped if its plot isn't land you own.
 func _restore_enemy(saved: Dictionary) -> void:
 	var kind := Enemy.kind_named(saved.kind)
-	var cell: Vector2i = saved.cell
-	var p := Base.plot_of(cell)
-	if kind.is_empty() or p == Base.HOME or not land.has(p) or not floor_cells.has(cell) or _enemy_at(cell) != null:
+	var p: Vector2i = saved.plot
+	if kind.is_empty() or p == Base.HOME or not land.has(p):
 		return
+	var cell: Vector2i = saved.cell
+	if not Base.inner_rect(p).has_point(cell) or not floor_cells.has(cell) or _enemy_at(cell) != null:
+		var spots := _free_spots(Base.inner_rect(p))
+		if spots.is_empty():
+			return
+		cell = spots.pick_random()
 	var e := Enemy.new()
 	e.setup(kind, saved.depth)
 	if saved.elite:
 		e.make_elite()
 	e.hp = mini(saved.hp, e.max_hp)
+	e.plot = p
 	_add_enemy(e, cell)
+
+
+## Open ground in `area` with nobody standing on it.
+func _free_spots(area: Rect2i) -> Array:
+	var taken := {player.grid_pos: true}
+	for e in enemies:
+		taken[e.grid_pos] = true
+	var spots := []
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var c := Vector2i(x, y)
+			if floor_cells.has(c) and not taken.has(c):
+				spots.append(c)
+	return spots
 
 
 ## The enemies on your land, the way the base save keeps them.
@@ -370,7 +402,7 @@ func _enemy_saves() -> Array:
 	var saves := []
 	for e in enemies:
 		if e.is_alive() and e.kind_name != "":
-			saves.append({kind = e.kind_name, depth = e.stat_depth, elite = e.elite, hp = e.hp, cell = [e.grid_pos.x, e.grid_pos.y]})
+			saves.append({kind = e.kind_name, depth = e.stat_depth, elite = e.elite, hp = e.hp, cell = [e.grid_pos.x, e.grid_pos.y], plot = [e.plot.x, e.plot.y]})
 	return saves
 
 
@@ -578,11 +610,11 @@ func _draw() -> void:
 			_draw_prop(base_props[c], c)
 	if in_base():
 		_draw_land_for_sale(area)
-	if well.x >= 0 and seen_cells.has(well):
+	if well != NOWHERE and seen_cells.has(well):
 		_draw_well()
-	if hook.x >= 0 and seen_cells.has(hook):
+	if hook != NOWHERE and seen_cells.has(hook):
 		_draw_hook()
-	if stairs.x >= 0 and seen_cells.has(stairs):
+	if stairs != NOWHERE and seen_cells.has(stairs):
 		if _stairs_tex:
 			draw_texture_rect(_stairs_tex, Rect2(Vector2(stairs * TILE), Vector2(TILE, TILE)), false)
 		elif in_base():
@@ -594,7 +626,7 @@ func _draw() -> void:
 		else:
 			draw_rect(Rect2(Vector2(stairs * TILE) + Vector2(4, 4), Vector2(TILE - 8, TILE - 8)), Color(0.95, 0.8, 0.2))
 			draw_string(ThemeDB.fallback_font, Vector2(stairs * TILE) + Vector2(4, 22), ">", HORIZONTAL_ALIGNMENT_CENTER, TILE - 8, 16, Color.BLACK)
-	if shop.x >= 0 and seen_cells.has(shop):
+	if shop != NOWHERE and seen_cells.has(shop):
 		if _shop_tex:
 			draw_texture_rect(_shop_tex, Rect2(Vector2(shop * TILE), Vector2(TILE, TILE)), false)
 		else:
@@ -738,7 +770,7 @@ func _draw_minimap() -> void:
 				_minimap.draw_rect(Rect2(Vector2(c * px), Vector2(px, px)), Color(0.6, 0.6, 0.68))
 		for mark in [[stairs, Color(0.95, 0.8, 0.2)], [shop, Color(0.75, 0.5, 1)], [well, Color(0.3, 0.8, 1)], [hook, Color(0.5, 1, 0.55)]]:
 			var c: Vector2i = mark[0]
-			if c.x >= 0 and seen_cells.has(c):
+			if c != NOWHERE and seen_cells.has(c):
 				_minimap.draw_rect(Rect2(Vector2(c * px) - Vector2(px, px) / 2, Vector2(px, px) * 2), mark[1])
 	_minimap.draw_circle(Vector2((player.grid_pos - map_origin) * px) + Vector2(px, px) / 2, px, Color.WHITE)
 	_minimap.draw_rect(Rect2(Vector2.ZERO, _minimap.size), Color(1, 1, 1, 0.4), false, 1)
@@ -1057,12 +1089,9 @@ func aggro_range() -> int:
 
 
 ## One step along the shortest path to `target`, unless someone is in the way.
-## In your base, enemies never leave the plot of land they came with.
 func _step_toward(e, target: Vector2i) -> void:
 	var path := astar.get_id_path(e.grid_pos, target)
 	if path.size() > 1 and not _enemy_at(path[1]) and path[1] != player.grid_pos:
-		if in_base() and Base.plot_of(path[1]) != Base.plot_of(e.grid_pos):
-			return
 		e.move_to(path[1])
 
 
@@ -1164,7 +1193,7 @@ func _floor_cleared() -> void:
 	_maybe_spawn_hook()
 	if is_big_floor():
 		for c in [stairs, shop, well, hook]:
-			if c.x >= 0:
+			if c != NOWHERE:
 				seen_cells[c] = true
 	queue_redraw()
 	_minimap.queue_redraw()
@@ -1505,7 +1534,7 @@ func _land_summary() -> Dictionary:
 				owned = owned,
 				for_sale = Base.can_buy(p, land),
 				picture = ImageTexture.create_from_image(_land_image(Base.plot_rect(p), true)) if owned else null,
-				enemies = enemies.filter(func(e): return Base.plot_of(e.grid_pos) == p).size(),
+				enemies = enemies.filter(func(e): return e.plot == p).size(),  # the ones it came with, wherever they are now
 			}
 	return {plots = plots, price = Base.price(land)}
 
@@ -1530,6 +1559,7 @@ func _on_land_bought(p: Vector2i) -> void:
 		e.setup(Enemy.random_kind(strength), strength)
 		if randf() < Enemy.elite_chance(strength):
 			e.make_elite()
+		e.plot = p
 		_add_enemy(e, corner + at)
 	_save_base()
 	_fit_view()
@@ -1699,9 +1729,8 @@ func _on_enemy_died(e) -> void:
 	e.queue_free()
 	if in_base():
 		_save_base()  # enemies on your land don't come back
-		var p := Base.plot_of(e.grid_pos)
-		if not enemies.any(func(o): return Base.plot_of(o.grid_pos) == p):
-			_log("The land to the %s is safe now." % Base.PLOT_NAMES.get(p, "?"))
+		if Base.PLOT_NAMES.has(e.plot) and not enemies.any(func(o): return o.plot == e.plot):
+			_log("The land to the %s is safe now." % Base.PLOT_NAMES[e.plot])
 	elif enemies.is_empty():
 		_floor_cleared()
 
@@ -1734,8 +1763,8 @@ func _enemy_at(cell: Vector2i):
 
 
 ## Nearest living enemy to `from` (default: the player), ignoring `exclude`.
-func _nearest_enemy(max_range: int, from := Vector2i(-1, -1), exclude := []):
-	if from.x < 0:
+func _nearest_enemy(max_range: int, from := NOWHERE, exclude := []):
+	if from == NOWHERE:
 		from = player.grid_pos
 	var best = null
 	for e in enemies:
