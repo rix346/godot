@@ -8,9 +8,9 @@ extends SceneTree
 # healing, the Cow's arrow resistance, big floors (their size, rooms,
 # enemies, camera and minimap), the wishing well with each of its wishes,
 # the light hook up to your base and back, changing keys, Options on the
-# title screen (its keys and the base reset), and the campfire (your stats in
-# Stories, and burning cards for wood), and prints FAIL for anything that's
-# broken.
+# title screen (its keys and the base reset), the campfire (your stats in
+# Stories, and burning cards for wood) and buying the land around your base
+# (its trees, water and enemies), and prints FAIL for anything that's broken.
 const Base := preload("res://scripts/base.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
 const OptionsUI := preload("res://scripts/options_ui.gd")
@@ -98,6 +98,7 @@ func _initialize():
 	await check_title_rules()
 	check_card_removal()
 	check_campfire_rules(main)
+	check_land_rules(main)
 
 	main.depth = 3
 	main._new_floor()
@@ -1188,8 +1189,13 @@ func check_options_rules() -> void:
 	# Reset base progress: asks first, and Yes only works after 5 seconds.
 	var path: String = options.base_save_path
 	var f := FileAccess.open(path, FileAccess.WRITE)
-	f.store_string(JSON.stringify({version = 1, chopped = [[0, 0]], placed = [[5, 4]], removed = [[4, 2]], wood = 7}))
+	var open_rows := []
+	for y in Base.PLOT.y:
+		open_rows.append(".".repeat(Base.PLOT.x))
+	f.store_string(JSON.stringify({version = 2, chopped = [[0, 0]], placed = [[5, 4]], removed = [[4, 2]], wood = 7,
+		plots = {"0,-1": open_rows}, enemies = [{kind = "Rat", depth = 1, elite = false, hp = 4, cell = [5, -5]}]}))
 	f.close()
+	check(Base.load_changes(path).plots.size() == 1 and Base.load_changes(path).enemies.size() == 1, "a base with land loads")
 	options._open_confirm()
 	check(options._confirm.visible and options._yes.disabled and options._yes.text == "Yes, reset (5)", "the reset asks first, and Yes waits (%s)" % options._yes.text)
 	options._reset_base()
@@ -1209,6 +1215,7 @@ func check_options_rules() -> void:
 	options._yes.pressed.emit()
 	var base: Dictionary = Base.load_changes(path)
 	check(FileAccess.file_exists(path) and base.wood == 0 and base.chopped.is_empty() and base.placed.is_empty() and base.removed.is_empty(), "the base is back to the start (%s)" % [base])
+	check(base.plots.is_empty() and base.enemies.is_empty(), "and the land you bought is gone")
 	check(not options._confirm.visible and options._status.text == "Your base is back to the start.", "Options says the base was reset")
 	options._unhandled_input(esc)
 	check(not options.visible, "Esc leaves Options")
@@ -1355,9 +1362,11 @@ func check_campfire_rules(main) -> void:
 	press(main, ARROW_KEYS[fire - stand])
 	check(main.state == main.State.CAMPFIRE and ui.visible and main.turn == turn_before and player.grid_pos == stand, "walking into the campfire opens it, and no turn passes")
 	check(texts(ui._row).has("Stories") and texts(ui._row).has("Burn cards") and texts(ui._row).has("Base upgrades"), "the campfire offers Stories, Burn cards and Base upgrades")
-	check(ui._row.get_child(2).focus_mode == Control.FOCUS_NONE, "base upgrades aren't in yet")
+	check(ui._row.get_child(2).focus_mode != Control.FOCUS_NONE and texts(ui._row).has("Buy the land around your base. The next plot costs 50 wood."), "Base upgrades says what the next plot costs")
 	ui._pick(2)
-	check(ui._page == "", "base upgrades can't be picked yet")
+	check(ui._page == "land" and ui._title.text == "Base upgrades", "Base upgrades opens the map of your land")
+	press(ui, KEY_ESCAPE)
+	check(ui._page == "", "Esc goes back from the map")
 
 	# Stories: this run, your best run, all your runs, and how the last one ended.
 	ui._pick(0)
@@ -1409,3 +1418,235 @@ func check_campfire_rules(main) -> void:
 	ui._close()
 	nobody.free()
 	main.state = main.State.PLAYER_TURN
+
+
+## Walks up to the campfire in the base and into it, which opens it.
+func sit_by_fire(main) -> void:
+	var fire := Vector2i(-1, -1)
+	for c in main.base_props:
+		if main.base_props[c] == "campfire":
+			fire = c
+	for d in main.DIRS:
+		if main.floor_cells.has(fire + d) and main._enemy_at(fire + d) == null:
+			main.player.place(fire + d)
+			press(main, ARROW_KEYS[-d])
+			return
+
+
+## Plot rows where every tile is open ground.
+func open_plot() -> Array:
+	var rows := []
+	for y in Base.PLOT.y:
+		rows.append(".".repeat(Base.PLOT.x))
+	return rows
+
+
+## Buying the land around your base at the campfire: new plots, their
+## enemies, the bigger map, and saving it all.
+func check_land_rules(main) -> void:
+	var player = main.player
+	var ui = main._campfire_ui
+	var north := Vector2i(0, -1)
+	DirAccess.remove_absolute(main.base_save_path)
+	main.state = main.State.PLAYER_TURN
+	player.hp = player.max_hp
+	main.depth = 0
+	main.return_depth = 0
+	main._new_floor()
+	check(main.land.is_empty() and main.map_rect() == Rect2i(0, 0, main.W, main.H) and not main._minimap.visible, "a new base is one screen, with no land around it")
+	check(Base.tile(Vector2i(-1, 5)) == "" and Base.tile(Vector2i(5, 5)) == Base.LAYOUT[5][5], "land you don't own has no tiles")
+
+	# A new plot: trees, ponds away from its sides, forest along the edge of
+	# your land, and no water cutting any ground off.
+	for p in Base.PLOT_NAMES:
+		var rows: Array = Base.make_plot(p)
+		var count := {}
+		var shore_dry := true
+		for y in rows.size():
+			for x in rows[y].length():
+				var ch: String = rows[y][x]
+				count[ch] = count.get(ch, 0) + 1
+				if ch == "~" and (x < Base.SHORE or y < Base.SHORE or x >= Base.PLOT.x - Base.SHORE or y >= Base.PLOT.y - Base.SHORE):
+					shore_dry = false
+		var shape_ok: bool = rows.size() == Base.PLOT.y and rows.all(func(r): return r.length() == Base.PLOT.x)
+		check(shape_ok and count.keys().all(func(ch): return ch in [".", "T", "~"]), "a new plot is %s tiles of ground, trees and water (%s)" % [Base.PLOT, count])
+		check(count.get("T", 0) >= 60 and count.get("~", 0) >= 4 and shore_dry, "a new plot has trees, and ponds away from its sides (%s)" % [count])
+		var grid := rows.map(func(r): return Array(r.split("")))
+		check(Base._all_connected(grid), "no water cuts off any ground on the %s plot" % Base.PLOT_NAMES[p])
+		var edge_row: String = rows[0] if p.y == -1 else rows[Base.PLOT.y - 1] if p.y == 1 else ""
+		if edge_row != "":
+			check(edge_row.count("T") >= Base.PLOT.x / 3, "forest along the edge of your land (%s)" % edge_row)
+	var spawns: Array = Base.plot_spawns(open_plot(), Base.PLOT_ENEMIES)
+	var apart := true
+	for a in spawns:
+		for b in spawns:
+			if a != b and maxi(absi(a.x - b.x), absi(a.y - b.y)) < 3:
+				apart = false
+	check(spawns.size() == Base.PLOT_ENEMIES and apart and spawns.all(func(c): return Rect2i(Vector2i(Base.SHORE, Base.SHORE), Base.PLOT - Vector2i(Base.SHORE, Base.SHORE) * 2).has_point(c)), "enemies start away from the plot's sides and each other (%s)" % [spawns])
+
+	# Prices, and which plots are for sale.
+	var three := {Vector2i(0, -1): [], Vector2i(1, 0): [], Vector2i(0, 1): []}
+	var all_eight := {}
+	for p in Base.PLOT_NAMES:
+		all_eight[p] = []
+	check(Base.price({}) == 50 and Base.price({north: []}) == 100 and Base.price(three) == 500 and Base.price(all_eight) == -1, "plots cost 50, 100, 250, 500... wood")
+	check(Base.can_buy(north, {}) and Base.can_buy(Vector2i(-1, 0), {}) and not Base.can_buy(Vector2i(-1, -1), {}) and not Base.can_buy(Base.HOME, {}), "at first only the land beside your base is for sale")
+	check(Base.can_buy(Vector2i(-1, -1), {north: []}) and Base.can_buy(Vector2i(1, -1), {north: []}) and not Base.can_buy(north, {north: []}), "then the corners next to it")
+
+	# The campfire's map of your land.
+	main.wood = 30
+	sit_by_fire(main)
+	press(ui, KEY_3)
+	var labels: Array = texts(ui._land_grid)
+	check(ui._page == "land" and ui._land_grid.get_child_count() == 9, "Base upgrades shows the 9 plots")
+	check(labels.has("Your base") and labels.count("For sale\n50 wood") == 4 and labels.count("Locked") == 4, "your base in the middle, the 4 plots beside it for sale and the corners locked (%s)" % [labels])
+	check(ui._land_grid.get_child(4).get_child(0) is TextureRect, "your base has a picture")
+	ui._pick_plot(Vector2i(-1, -1))
+	check(ui._note.text == "You can only buy land next to land you own." and ui._chosen == ui.NO_PLOT, "a corner can't be bought yet")
+	ui._pick_plot(north)
+	check(ui._chosen == north and ui._plot_rings[north].visible and ui._buy_button.disabled and ui._buy_button.text == "You need 50 wood", "30 wood isn't enough (%s)" % ui._buy_button.text)
+	check(ui._note.text.contains("you need 20 more"), "it says how much more you need (%s)" % ui._note.text)
+	ui._buy_chosen()
+	check(main.land.is_empty() and main.wood == 30 and ui._note.text.contains("you need 20 more"), "so nothing is bought")
+	press(ui, KEY_ESCAPE)
+	press(ui, KEY_ESCAPE)
+	main.wood = 72
+	sit_by_fire(main)
+	press(ui, KEY_3)
+	ui._pick_plot(north)
+	check(ui._buy_button.text == "Buy the land to the north for 50 wood" and not ui._buy_button.disabled, "with 72 wood it can be bought (%s)" % ui._buy_button.text)
+	var level: int = player.level
+	var turn_before: int = main.turn
+	ui._buy_button.pressed.emit()
+	check(main.wood == 22 and main.land.has(north) and main.turn == turn_before, "the land to the north costs 50 wood, and no turn passes")
+	check(main.map_rect() == Rect2i(0, -main.H, main.W, main.H * 2) and main.astar.region == main.map_rect(), "the base's map grows north (%s)" % main.map_rect())
+	check(main._camera.limit_top == -main.H * main.TILE and main._camera.limit_bottom == main.H * main.TILE + main.HUD_H, "the camera can go north now")
+	check(main._minimap.visible and main._minimap.size == Vector2(main.W, main.H * 2) * main.BASE_MINIMAP_TILE and main._land_tex != null, "a base bigger than the screen gets a minimap")
+	check(main.visible_cells.size() == main.W * main.H * 2 and main.visible_cells.has(Vector2i(3, -3)), "the new land is lit")
+	var on_north: Array = main.enemies.filter(func(e): return Base.plot_of(e.grid_pos) == north)
+	check(on_north.size() == Base.PLOT_ENEMIES and main.enemies.size() == Base.PLOT_ENEMIES, "%d enemies live on the new land (%d)" % [Base.PLOT_ENEMIES, on_north.size()])
+	check(on_north.all(func(e): return e.stat_depth == level and main.floor_cells.has(e.grid_pos)), "they're as strong as on depth %d, your level" % level)
+	var saved: Dictionary = Base.load_changes(main.base_save_path)
+	check(saved.plots.get(north) == main.land[north] and saved.wood == 22 and saved.enemies.size() == Base.PLOT_ENEMIES, "the new land and its enemies are saved")
+	labels = texts(ui._land_grid)
+	check(labels.has("%d enemies" % Base.PLOT_ENEMIES) and labels.count("For sale\n100 wood") == 5 and ui._land_grid.get_child(1).get_child(0) is TextureRect, "the map shows the new land, and the next plots cost 100 wood (%s)" % [labels])
+	check(ui._note.text == "You bought the land to the north for 50 wood, and you have 22 wood left. Watch out for the %d enemies there." % Base.PLOT_ENEMIES, "it says what you bought (%s)" % ui._note.text)
+	check(main.log_lines.back() == "You bought the land to the north for 50 wood. Its enemies are as strong as on depth %d." % level, "the log says so too (%s)" % main.log_lines.back())
+	main._refresh_hud()
+	check(main._hud.text.contains("Enemies %d" % Base.PLOT_ENEMIES), "the bar counts the enemies on your land")
+	press(ui, KEY_ESCAPE)
+	press(ui, KEY_ESCAPE)
+	check(not ui.visible and main.state == main.State.PLAYER_TURN, "back to playing")
+	main.wood = 1000
+	main._on_land_bought(Vector2i(1, 1))
+	check(not main.land.has(Vector2i(1, 1)) and main.wood == 1000, "land that isn't next to yours isn't sold")
+	main.wood = 22
+
+	# Enemies on your land never leave their plot.
+	clear_enemies(main)
+	var x := -1
+	for cx in range(1, main.W - 1):
+		if x < 0 and range(0, 3).all(func(y): return main.floor_cells.has(Vector2i(cx, y))):
+			x = cx
+	for y in [-2, -1]:
+		main.base_props.erase(Vector2i(x, y))
+		main.floor_cells[Vector2i(x, y)] = true
+		main.astar.set_point_solid(Vector2i(x, y), false)
+	var goblin := Enemy.new()
+	goblin.setup(Enemy.KINDS[2], 1)
+	main._add_enemy(goblin, Vector2i(x, -2))
+	player.place(Vector2i(x, 2))
+	var hp: int = player.hp
+	for i in 3:
+		press(main, KEY_SPACE)
+	check(goblin.grid_pos == Vector2i(x, -1) and player.hp == hp, "an enemy comes after you, but stops at the edge of its land (%s)" % goblin.grid_pos)
+
+	# Enemies stay where they were, as hurt as they were.
+	var elite := Enemy.new()
+	elite.setup(Enemy.KINDS[4], 4)
+	elite.make_elite()
+	main._add_enemy(elite, Vector2i(x, -1) + Vector2i.UP)
+	var elite_hp: int = elite.max_hp
+	goblin.hp = 3
+	player.place(main.stairs + Vector2i.LEFT)
+	press(main, KEY_RIGHT)  # through the portal, which saves them
+	check(main.depth == 1, "the portal still leads down")
+	main.depth = 0
+	main._new_floor()
+	var back: Array = main.enemies.map(func(e): return [e.kind_name, e.stat_depth, e.elite, e.hp, e.grid_pos])
+	check(back == [["Goblin", 1, false, 3, Vector2i(x, -1)], ["Orc", 4, true, elite_hp, Vector2i(x, -2)]], "enemies on your land come back where they were (%s)" % [back])
+	var portal: Vector2i = main.stairs
+	main.enemies[0].take_damage(main.enemies[0].hp)
+	check(Base.load_changes(main.base_save_path).enemies.size() == 1 and not main.log_lines.has("The land to the north is safe now."), "a killed enemy is gone for good")
+	main.enemies[0].take_damage(main.enemies[0].hp)
+	check(main.enemies.is_empty() and Base.load_changes(main.base_save_path).enemies.is_empty(), "killed enemies are gone for good")
+	check(main.stairs == portal and main.log_lines.has("The land to the north is safe now."), "clearing your land doesn't move the portal (%s)" % [main.log_lines])
+
+	# Chopping and building on the new land is saved too.
+	var tree := Vector2i(-1, -1)
+	var stand := Vector2i(-1, -1)
+	for c in main.base_props:
+		for d in main.DIRS:
+			if tree.x < 0 and Base.plot_of(c) == north and main.base_props[c] == "tree" and main.floor_cells.has(c + d) and Base.plot_of(c + d) == north:
+				tree = c
+				stand = c + d
+	player.place(stand)
+	player.pending_levels = 0  # the kills above may have levelled you up
+	press(main, ARROW_KEYS[tree - stand])
+	check(main.floor_cells.has(tree) and Base.load_changes(main.base_save_path).chopped.has(tree), "a tree chopped on the new land is saved (%s)" % tree)
+	var spot := stand + (stand - tree)
+	if not main.floor_cells.has(spot) or Base.plot_of(spot) != north:
+		spot = tree
+	check(main._build_at(spot) and Base.load_changes(main.base_save_path).placed.has(spot), "a wall built on the new land is saved")
+	main._build_at(spot)
+	var rat := Enemy.new()
+	rat.setup(Enemy.KINDS[0], 1)
+	main._add_enemy(rat, spot)
+	check(not main._build_at(spot), "you can't build on an enemy")
+	check(not main._build_at(Vector2i(-1, 5)) and not main._can_break(Vector2i(-1, 5)) and not main._can_break(Vector2i(x, -main.H - 1)), "or on land you don't own, or break into it")
+	main.floor_cells.erase(Vector2i(x, -2))
+	check(main._can_break(Vector2i(x, -2)), "a wall on your new land can break")
+	main.floor_cells[Vector2i(x, -2)] = true
+	main._save_base()  # as leaving through the portal does
+	main._new_floor()
+	check(not main.base_props.has(tree) and main.floor_cells.has(tree) and main.enemies.size() == 1, "the new land loads back as you left it")
+
+	# Dying on your land.
+	var orc := Enemy.new()
+	orc.setup(Enemy.KINDS[4], 1)
+	main._add_enemy(orc, main.enemies[0].grid_pos)
+	main.enemies[0].free()
+	main.enemies.remove_at(0)
+	player.hp = 1
+	player.revives = 0
+	player.shield_turns = 0
+	main._hit(orc, player, 5, "hit")
+	check(main.state == main.State.DEAD and Stats.last_run(main.stats).begins_with("Died in your base at level %d, killed by an Orc." % player.level), "you can die in your base (%s)" % Stats.last_run(main.stats))
+	check(main.log_lines.back().begins_with("You died in your base"), "and the log says where")
+	main.state = main.State.PLAYER_TURN
+	player.hp = player.max_hp
+
+	# Odd things in the save are skipped; all 8 plots make a 3 x 3 screen base.
+	var f := FileAccess.open(main.base_save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({version = 2, wood = 5, plots = {"0,-1": ["...."], "5,5": open_plot(), "0,0": open_plot(), "1,0": open_plot()},
+		enemies = [{kind = "Dragon", depth = 2, hp = 9, cell = [35, 5]}, {kind = "Rat", depth = 2, hp = 3, cell = [-5, 5]}, {kind = "Rat", depth = 2, hp = 3, cell = [35, 5]}]}))
+	f.close()
+	main._new_floor()
+	check(main.land.keys() == [Vector2i(1, 0)] and main.enemies.size() == 1 and main.enemies[0].grid_pos == Vector2i(35, 5), "odd plots and enemies in the save are skipped (%s)" % [main.land.keys()])
+	var full := {}
+	for p in Base.PLOT_NAMES:
+		full["%d,%d" % [p.x, p.y]] = open_plot()
+	f = FileAccess.open(main.base_save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({version = 2, wood = 5, plots = full}))
+	f.close()
+	main._new_floor()
+	check(main.map_rect() == Rect2i(-main.W, -main.H, main.W * 3, main.H * 3) and main._camera.limit_left == -main.W * main.TILE, "with all 8 plots your base is 3 x 3 screens (%s)" % main.map_rect())
+	sit_by_fire(main)
+	press(ui, KEY_3)
+	check(ui._buy_button.text == "You own all the land" and ui._buy_button.disabled and texts(ui._land_grid).count("Locked") == 0, "and there's no more land to buy")
+	press(ui, KEY_ESCAPE)
+	press(ui, KEY_ESCAPE)
+
+	DirAccess.remove_absolute(main.base_save_path)
+	main._new_floor()
+	check(main.land.is_empty() and main.enemies.is_empty(), "back to a base with no land")

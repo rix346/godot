@@ -26,6 +26,8 @@ const ELITE_ATK := 1.5
 const ELITE_XP := 2
 const GOLD := Color(1.0, 0.84, 0.3)
 
+var kind_name := ""  # its name in KINDS, so enemies on your land can be saved (bosses have none)
+var stat_depth := 1  # the depth its stats are for (see setup)
 var xp_value := 1
 var actions := 1
 var attack_range := 1
@@ -39,6 +41,8 @@ var danger_color := Color(1, 0.2, 0.15)
 
 
 func setup(kind: Dictionary, depth: int) -> void:
+	kind_name = kind.name
+	stat_depth = depth
 	display_name = kind.name
 	glyph = kind.glyph
 	color = kind.color
@@ -51,6 +55,14 @@ func setup(kind: Dictionary, depth: int) -> void:
 	slow = kind.get("slow", false)
 	poison = kind.get("poison", 0)
 	load_art(kind.name)
+
+
+## The KINDS entry called `wanted`, or {} if there's none.
+static func kind_named(wanted: String) -> Dictionary:
+	for k in KINDS:
+		if k.name == wanted:
+			return k
+	return {}
 
 
 ## Elite version: double HP, more attack, double XP, a gold outline and a
