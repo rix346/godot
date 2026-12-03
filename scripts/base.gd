@@ -86,6 +86,18 @@ static func save_changes(path: String, floor_cells: Dictionary, props: Dictionar
 				placed.append([x, y])
 			elif ch == "#" and floor_cells.has(c):
 				removed.append([x, y])
+	return _write(path, chopped, placed, removed, wood)
+
+
+## Puts the saved base back to LAYOUT with no wood, as on your first run.
+## Writes an empty save rather than deleting the file: the browser build
+## keeps a file once it's written, but can miss a delete. False if it can't
+## be written.
+static func reset_save(path: String) -> bool:
+	return _write(path, [], [], [], 0)
+
+
+static func _write(path: String, chopped: Array, placed: Array, removed: Array, wood: int) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return false

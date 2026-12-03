@@ -1,6 +1,11 @@
 extends SceneTree
 # Headless smoke test: plays random turns and auto-picks cards.
+const Keybinds := preload("res://scripts/keybinds.gd")
+
+
 func _initialize():
+	Keybinds.save_path = "user://sim_keys.json"  # not your real keys: the bot presses the default ones
+	DirAccess.remove_absolute(Keybinds.save_path)
 	var main = load("res://scenes/main.tscn").instantiate()
 	main.base_save_path = "user://sim_base.json"  # not your real base: the bot can walk into trees and chop them
 	DirAccess.remove_absolute(main.base_save_path)

@@ -6,15 +6,19 @@ extends SceneTree
 # and its reroll, Night Vision, Break Wall, the enemy cap, mix and elites,
 # boss floors and each of the Cow's attacks, double melee damage, natural
 # healing, the Cow's arrow resistance, big floors (their size, rooms,
-# enemies, camera and minimap), the wishing well with each of its wishes and
-# the light hook up to your base and back, and prints FAIL for anything
+# enemies, camera and minimap), the wishing well with each of its wishes,
+# the light hook up to your base and back, changing keys, and Options on the
+# title screen (its keys and the base reset), and prints FAIL for anything
 # that's broken.
 const Base := preload("res://scripts/base.gd")
+const Keybinds := preload("res://scripts/keybinds.gd")
+const OptionsUI := preload("res://scripts/options_ui.gd")
 const Cards := preload("res://scripts/cards.gd")
 const Enemy := preload("res://scripts/enemy.gd")
 const Cow := preload("res://scripts/cow.gd")
 const ShopUI := preload("res://scripts/shop_ui.gd")
 const Wishes := preload("res://scripts/wishes.gd")
+const ARROW_KEYS := {Vector2i.UP: KEY_UP, Vector2i.DOWN: KEY_DOWN, Vector2i.LEFT: KEY_LEFT, Vector2i.RIGHT: KEY_RIGHT}
 
 var failures := 0
 
@@ -32,6 +36,15 @@ func press(main, key: int) -> void:
 	ev.pressed = true
 	ev.keycode = key
 	main._unhandled_input(ev)
+
+
+## Sends one key press to a screen that grabs keys before the buttons do
+## (Options while it waits for a new key).
+func press_first(node, key: int) -> void:
+	var ev := InputEventKey.new()
+	ev.pressed = true
+	ev.keycode = key
+	node._input(ev)
 
 
 ## Removes every enemy on the floor, without the kills counting.
@@ -63,6 +76,8 @@ func _initialize():
 	main.big_floor_chance = 0.0  # normal floors, unless a check asks for a big one
 	main.well_chance = 0.0  # and no wishing wells
 	main.hook_chance = 0.0  # or light hooks, except on boss floors
+	Keybinds.save_path = "user://feature_test_keys.json"  # not your real keys: these checks change them
+	DirAccess.remove_absolute(Keybinds.save_path)
 	root.add_child(main)
 	await process_frame
 	check_base_rules(main)
@@ -72,6 +87,9 @@ func _initialize():
 	await check_big_floor_rules(main)
 	await check_well_rules(main)
 	await check_hook_rules(main)
+	check_keybind_rules(main)
+	check_options_rules()
+	await check_title_rules()
 
 	main.depth = 3
 	main._new_floor()
@@ -108,6 +126,7 @@ func _initialize():
 	print("depth ", main.depth, " turn ", main.turn, " hp ", main.player.hp, " coins ", main.player.coins)
 	print("all rule checks passed" if failures == 0 else "%d rule checks FAILED" % failures)
 	DirAccess.remove_absolute(main.base_save_path)  # in case the random turns took a light hook home and chopped a tree
+	DirAccess.remove_absolute(Keybinds.save_path)
 	quit()
 
 
@@ -158,7 +177,7 @@ func check_base_rules(main) -> void:
 				stand = c + d
 	player.place(stand)
 	var turn_before: int = main.turn
-	press(main, main.DIRECTION_KEYS.find_key(tree - stand))
+	press(main, ARROW_KEYS[tree - stand])
 	check(not main.base_props.has(tree) and main.floor_cells.has(tree) and not main.astar.is_point_solid(tree), "walking into a tree chops it down")
 	check(main.wood == Base.WOOD_PER_TREE, "a tree gives %d wood (got %d)" % [Base.WOOD_PER_TREE, main.wood])
 	check(player.grid_pos == stand and main.turn == turn_before + 1, "chopping uses a turn and you stay put")
@@ -325,8 +344,7 @@ func check_rules(main) -> void:
 	main._aim_break_wall(KEY_ESCAPE)
 	check(not main.breaking and not main.floor_cells.has(target), "break wall cancel")
 	main._use_skill(0)
-	var key: int = {Vector2i.UP: KEY_UP, Vector2i.DOWN: KEY_DOWN, Vector2i.LEFT: KEY_LEFT, Vector2i.RIGHT: KEY_RIGHT}[dir]
-	check(main._aim_break_wall(key), "break wall used a turn")
+	check(main._aim_break_wall(ARROW_KEYS[dir]), "break wall used a turn")
 	check(main.floor_cells.has(target) and not main.astar.is_point_solid(target), "wall became floor")
 	check(player.skills[0].ready_in > 0, "break wall cooldown")
 	rat.free()
@@ -1014,3 +1032,191 @@ func check_hook_rules(main) -> void:
 	player.coins = 0
 	player.equip({})
 	main.state = main.State.PLAYER_TURN
+
+
+## Changing keys: each key does one thing, the game follows your keys, and
+## they're saved for next time. Puts the default keys back at the end.
+func check_keybind_rules(main) -> void:
+	var player = main.player
+	Keybinds.reset()
+	check(Keybinds.keys("move_up") == [KEY_W, KEY_UP] and Keybinds.keys("wait") == [KEY_SPACE, KEY_PERIOD] and Keybinds.keys("skill_1") == [KEY_1], "the default keys")
+	check(Keybinds.is_default() and Keybinds.action_of(KEY_D) == "move_right" and Keybinds.action_of(KEY_ESCAPE) == "", "the keys start as the defaults")
+	check(Keybinds.hint() == "W A S D (or arrows) move & attack, Space waits, 1 2 3 use skills.", "the controls line with the default keys (%s)" % Keybinds.hint())
+
+	# A free key goes in the slot you picked, in place of the key that was there.
+	check(Keybinds.bind("move_up", 0, KEY_I) == "", "a free key isn't taken from anything")
+	check(Keybinds.keys("move_up") == [KEY_I, KEY_UP] and Keybinds.action_of(KEY_W) == "" and Keybinds.action_of(KEY_I) == "move_up", "I moves you up instead of W")
+	check(not Keybinds.is_default(), "changed keys aren't the defaults")
+	# A key that does something else comes off it.
+	check(Keybinds.bind("move_up", 1, KEY_S) == "move_down", "S comes off Move down")
+	check(Keybinds.keys("move_up") == [KEY_I, KEY_S] and Keybinds.keys("move_down") == [KEY_DOWN], "S moves you up now, and only Down moves you down (%s, %s)" % [Keybinds.keys("move_up"), Keybinds.keys("move_down")])
+	# The same key again in its own slot changes nothing; in the other slot it moves there.
+	check(Keybinds.bind("move_up", 0, KEY_I) == "" and Keybinds.keys("move_up") == [KEY_I, KEY_S], "the same key in the same slot changes nothing")
+	Keybinds.bind("move_up", 0, KEY_S)
+	check(Keybinds.keys("move_up") == [KEY_S], "a key moved to the other slot leaves its old slot empty (%s)" % [Keybinds.keys("move_up")])
+	# Clearing a key: the one after it moves up.
+	Keybinds.bind("wait", 1, KEY_Q)
+	Keybinds.unbind("wait", 0)
+	check(Keybinds.keys("wait") == [KEY_Q] and Keybinds.action_of(KEY_SPACE) == "", "clearing a key moves the next one up")
+	# An action can lose its last key.
+	check(Keybinds.bind("skill_3", 1, KEY_1) == "skill_1" and Keybinds.keys("skill_1").is_empty() and Keybinds.keys("skill_3") == [KEY_3, KEY_1], "Skill 1 can lose its only key")
+	check(Keybinds.label("skill_1") == "-" and Keybinds.label("move_up") == "S", "a key's name, or - for none")
+	check(Keybinds.hint() == "S A Down D move & attack, Q waits, - 2 3 use skills.", "the controls line shows your keys (%s)" % Keybinds.hint())
+
+	# Saved, and loaded again next time you play.
+	var before := {}
+	for a in Keybinds.ACTIONS:
+		before[a.id] = Keybinds.keys(a.id)
+	Keybinds.reset(false)
+	check(Keybinds.is_default(), "back to the defaults without saving")
+	Keybinds.load_saved()
+	for a in Keybinds.ACTIONS:
+		check(Keybinds.keys(a.id) == before[a.id], "%s's keys are saved for next time (%s)" % [a.name, Keybinds.keys(a.id)])
+
+	# A save with odd things in it: they're skipped, and a key only does one
+	# thing. An action missing from the file keeps its defaults, minus keys
+	# the file gives to other actions.
+	var f := FileAccess.open(Keybinds.save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({version = 1, keys = {move_up = [KEY_D, KEY_ESCAPE, KEY_D, 0, "x", -5], wait = [KEY_D, KEY_SPACE, KEY_PERIOD], skill_2 = "odd"}}))
+	f.close()
+	Keybinds.reset(false)
+	Keybinds.load_saved()
+	check(Keybinds.keys("move_up") == [KEY_D], "odd keys in the save are skipped (%s)" % [Keybinds.keys("move_up")])
+	check(Keybinds.keys("wait") == [KEY_SPACE, KEY_PERIOD], "a key already used in the save is skipped (%s)" % [Keybinds.keys("wait")])
+	check(Keybinds.keys("move_right") == [KEY_RIGHT] and Keybinds.keys("skill_2") == [KEY_2], "an action missing from the save keeps its defaults, minus the saved ones")
+	FileAccess.open(Keybinds.save_path, FileAccess.WRITE).store_string("[1, 2, 3]")
+	Keybinds.reset(false)
+	Keybinds.load_saved()
+	check(Keybinds.is_default(), "a broken save leaves the default keys")
+
+	# The game follows the keys: moving, waiting and skills.
+	Keybinds.reset()
+	main.depth = 1
+	main._new_floor()
+	main.state = main.State.PLAYER_TURN
+	player.pending_levels = 0
+	clear_enemies(main)
+	var start := Vector2i(-1, -1)
+	for c in main.floor_cells:
+		var spots: Array = [main.stairs, main.shop, main.well, main.hook]
+		if start.x < 0 and main.floor_cells.has(c + Vector2i.RIGHT) and c + Vector2i.RIGHT not in spots and c not in spots:
+			start = c
+	player.place(start)
+	Keybinds.bind("move_right", 0, KEY_L)
+	var turn_before: int = main.turn
+	press(main, KEY_D)
+	check(player.grid_pos == start and main.turn == turn_before, "D does nothing once L moves you right")
+	press(main, KEY_L)
+	check(player.grid_pos == start + Vector2i.RIGHT and main.turn == turn_before + 1, "L moves you right")
+	Keybinds.bind("wait", 0, KEY_K)
+	press(main, KEY_SPACE)
+	check(main.turn == turn_before + 1, "Space doesn't wait once K does")
+	press(main, KEY_K)
+	check(player.grid_pos == start + Vector2i.RIGHT and main.turn == turn_before + 2, "K waits a turn")
+	check(Keybinds.direction(KEY_L) == Vector2i.RIGHT and Keybinds.direction(KEY_D) == Vector2i.ZERO, "a move key's direction")
+	var wall := Vector2i(-1, -1)
+	for c in main.floor_cells:
+		if wall.x < 0 and c != main.shop and not main.floor_cells.has(c + Vector2i.RIGHT) and main._can_break(c + Vector2i.RIGHT):
+			player.place(c)
+			wall = c + Vector2i.RIGHT
+	main.breaking = true
+	check(not main._aim_break_wall(KEY_D) and not main.breaking and not main.floor_cells.has(wall) and main.log_lines.back() == "Break Wall cancelled.", "a key that doesn't move you cancels Break Wall")
+	main.breaking = true
+	check(main._aim_break_wall(KEY_L) and main.floor_cells.has(wall), "Break Wall aims with your move keys")
+	if not player.skills.is_empty():
+		Keybinds.bind("skill_1", 0, KEY_Z)
+		main._refresh_hud()
+		check(main._hud.text.contains("[Z] %s" % player.skills[0].name), "the bar shows the skill's new key")
+	# A new game starts with your keys in the log.
+	var fresh = load("res://scenes/main.tscn").instantiate()
+	fresh.base_save_path = main.base_save_path
+	root.add_child(fresh)
+	check(fresh.log_lines.any(func(l): return l.begins_with("W A S L (or arrows) move & attack, K waits, ")), "a new game's log shows your keys (%s)" % [fresh.log_lines])
+	fresh.free()
+	main._camera.make_current()
+	Keybinds.reset()
+	check(Keybinds.is_default(), "Default keys puts every key back")
+
+
+## Options: changing a key with its buttons, and resetting the base, which
+## only works after the 5-second wait.
+func check_options_rules() -> void:
+	var options = OptionsUI.new()
+	options.base_save_path = "user://feature_test_base.json"
+	root.add_child(options)
+	options.open()
+	check(options.visible and options._slots[0][0].text == "W" and options._slots[0][1].text == "Up" and options._slots[5][1].text == "-", "Options shows the keys")
+	check(options._defaults_button.disabled, "Default keys can't be pressed while the keys are the defaults")
+
+	# Click Move up's first key, then press I.
+	options._listen(0, 0)
+	check(options._slots[0][0].text == "press a key" and options._hint.text.contains("Move up"), "a clicked key waits for the new one")
+	press_first(options, KEY_I)
+	check(Keybinds.keys("move_up") == [KEY_I, KEY_UP] and options._slots[0][0].text == "I", "pressing a key puts it there")
+	check(not options._defaults_button.disabled, "Default keys works once a key is changed")
+	options._listen(0, 1)
+	press_first(options, KEY_ESCAPE)
+	check(options.visible and Keybinds.keys("move_up") == [KEY_I, KEY_UP] and options._slots[0][1].text == "Up", "Esc stops changing a key, and Options stays open")
+	options._listen(0, 1)
+	press_first(options, KEY_S)
+	check(Keybinds.keys("move_up") == [KEY_I, KEY_S] and options._status.text == "Moved S here from Move down.", "Options says where a key came from (%s)" % options._status.text)
+	options._listen(1, 0)
+	press_first(options, KEY_BACKSPACE)
+	check(Keybinds.keys("move_down").is_empty() and options._slots[1][0].text == "-" and options._status.text == "Move down has no key now.", "Backspace clears a key (%s)" % options._status.text)
+	options._listen(5, 0)
+	var click := InputEventMouseButton.new()
+	click.pressed = true
+	click.button_index = MOUSE_BUTTON_LEFT
+	options._input(click)
+	check(options._waiting.x < 0 and options._slots[5][0].text == "1", "a click somewhere else stops waiting for a key")
+	options._on_defaults()
+	check(Keybinds.is_default() and options._slots[0][0].text == "W" and options._defaults_button.disabled, "Default keys puts every key back")
+
+	# Reset base progress: asks first, and Yes only works after 5 seconds.
+	var path: String = options.base_save_path
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({version = 1, chopped = [[0, 0]], placed = [[5, 4]], removed = [[4, 2]], wood = 7}))
+	f.close()
+	options._open_confirm()
+	check(options._confirm.visible and options._yes.disabled and options._yes.text == "Yes, reset (5)", "the reset asks first, and Yes waits (%s)" % options._yes.text)
+	options._reset_base()
+	check(Base.load_changes(path).wood == 7, "Yes does nothing before the wait is over")
+	options._process(4.2)
+	check(options._yes.disabled and options._yes.text == "Yes, reset (1)", "a second to go (%s)" % options._yes.text)
+	options._process(1.0)
+	check(not options._yes.disabled and options._yes.text == "Yes, reset my base", "after 5 seconds Yes works")
+	var esc := InputEventKey.new()
+	esc.pressed = true
+	esc.keycode = KEY_ESCAPE
+	options._unhandled_input(esc)
+	check(not options._confirm.visible and options.visible and Base.load_changes(path).wood == 7, "Esc closes the box and keeps your base")
+	options._open_confirm()
+	check(options._yes.disabled, "the wait starts again each time")
+	options._process(5.1)
+	options._yes.pressed.emit()
+	var base: Dictionary = Base.load_changes(path)
+	check(FileAccess.file_exists(path) and base.wood == 0 and base.chopped.is_empty() and base.placed.is_empty() and base.removed.is_empty(), "the base is back to the start (%s)" % [base])
+	check(not options._confirm.visible and options._status.text == "Your base is back to the start.", "Options says the base was reset")
+	options._unhandled_input(esc)
+	check(not options.visible, "Esc leaves Options")
+	options.free()
+	DirAccess.remove_absolute(path)
+
+
+## The title screen: Options sits between Play and Credits, and Back
+## returns to the menu.
+func check_title_rules() -> void:
+	var title = load("res://scenes/title.tscn").instantiate()
+	root.add_child(title)
+	title._options.base_save_path = "user://feature_test_base.json"
+	await process_frame
+	var names: Array = title._buttons.get_children().map(func(b): return b.text)
+	check(names == ["Play", "Options", "Credits", "Exit"], "the title menu reads Play, Options, Credits, Exit (%s)" % [names])
+	title._on_options()
+	check(title._options.visible and not title._menu.visible, "Options opens from the title screen")
+	title._options._close()
+	check(not title._options.visible and title._menu.visible and title._options_button.has_focus(), "Back goes back to the menu, on Options")
+	title._on_credits()
+	title._on_back()
+	check(title._credits_button.has_focus(), "Back from the credits lands on Credits")
+	title.free()

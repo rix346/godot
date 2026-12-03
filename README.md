@@ -4,7 +4,7 @@ A turn-based dungeon crawler made in Godot. Every run starts in your base, a cal
 
 ![Title screen](docs/title.png)
 
-**Contents:** [Running the game](#running-the-game) · [How to play](#how-to-play) · [Controls](#controls) · [Your base](#your-base) · [Enemies](#enemies) · [Boss floors](#boss-floors) · [Big floors](#big-floors) · [Coins and the shop](#coins-and-the-shop) · [Wishing well](#wishing-well) · [Light hook](#light-hook) · [Cards](#cards) · [Weapons](#weapons) · [Skills](#skills) · [Passives](#passives) · [Adding art](#adding-art) · [For developers](#for-developers) · [Credits](#credits)
+**Contents:** [Running the game](#running-the-game) · [How to play](#how-to-play) · [Controls](#controls) · [Options](#options) · [Your base](#your-base) · [Enemies](#enemies) · [Boss floors](#boss-floors) · [Big floors](#big-floors) · [Coins and the shop](#coins-and-the-shop) · [Wishing well](#wishing-well) · [Light hook](#light-hook) · [Cards](#cards) · [Weapons](#weapons) · [Skills](#skills) · [Passives](#passives) · [Adding art](#adding-art) · [For developers](#for-developers) · [Credits](#credits)
 
 ---
 
@@ -24,7 +24,7 @@ You need **Godot 4.5 or newer** (we use 4.7). Use the normal version, not the .N
    | Mac | ⌘B | ⌘. |
    | Windows / Linux | F5 | F8 |
 
-The game opens on the title screen. Press **Play** to start.
+The game opens on the title screen. Press **Play** to start, or **Options** to change the keys.
 
 ### Getting updates
 
@@ -60,11 +60,13 @@ You start with **20 HP** and **3 attack**.
 
 ## Controls
 
+These are the default keys. You can change the keys for moving, waiting and skills in [Options](#options).
+
 | Key | Action |
 |---|---|
 | Arrows / WASD | Move. Walk into an enemy to attack it |
 | Space or `.` | Wait one turn |
-| 1, 2, 3 | Use skill 1-3. Break Wall then asks for a direction (arrows / WASD) |
+| 1, 2, 3 | Use skill 1-3. Break Wall then asks for a direction (a move key) |
 | Left mouse click on an enemy | Choose the target for a ranged weapon (doesn't use a turn) |
 | Walk into a tree in your base | Chop it down for 2 wood |
 | Left mouse click in your base | Build a wall on open ground for 1 wood, or take a wall down and get the wood back (doesn't use a turn) |
@@ -77,6 +79,18 @@ You start with **20 HP** and **3 attack**.
 
 ---
 
+## Options
+
+![Options](docs/options.png)
+
+Press **Options** on the title screen.
+
+- **Change a key.** Click a key, then press the new key for it. Each action can have two keys, and **Backspace** clears one. A key only does one thing, so if it was already in use, it moves over and the screen says where from. **Default keys** puts every key back. Your keys are saved, so they stay after you quit.
+- **Keys you can't change:** Esc, R (after dying and in the shop) and 1, 2, 3 on the level-up, shop and wishing well screens.
+- **Reset base progress.** Starts your base over: your walls, the trees you chopped down and your wood are gone, and the base is back to how it was on your first run. It asks first, and its **Yes** button only works after a 5-second countdown, so you have time to think it over. Your keys stay as they are.
+
+---
+
 ## Your base
 
 ![Your base](docs/base.png)
@@ -85,7 +99,7 @@ Every run starts in your base, and when you die, **R** brings you back there. A 
 
 - **Chop trees.** Walk into a tree to chop it down. You get **2 wood**, and the tree leaves open ground. Chopping uses a turn, like an attack. Trees don't grow back. The bar at the bottom shows your wood.
 - **Build.** Click open ground to put a wall there for **1 wood**, and click a wall to take it down and get the wood back. Building doesn't use a turn. The gold outline shows where a click will build, and it turns red when you don't have the wood. You can't build on trees, water, the campfire, the portal, where you stand, or the spot where you appear.
-- **It's saved.** Your walls, the trees you've chopped down and your wood stay after you die and after you quit the game. In the browser version on itch.io they're saved in your browser. Private windows and clearing your browsing data lose them.
+- **It's saved.** Your walls, the trees you've chopped down and your wood stay after you die and after you quit the game. In the browser version on itch.io they're saved in your browser. Private windows and clearing your browsing data lose them. To start your base over, use **Reset base progress** in [Options](#options).
 - **Go down.** Walk into the portal between the four stones to start the run on depth 1, or to go back to your run after a light hook.
 
 More is planned for the base later, like people to meet, crafting and upgrades.
@@ -319,7 +333,10 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 
 | File | What's in it |
 |---|---|
-| `scenes/title.tscn`, `scripts/title.gd` | Title screen (Play / Credits / Exit). Credits text is `CREDITS` |
+| `scenes/title.tscn`, `scripts/title.gd` | Title screen (Play / Options / Credits / Exit). Credits text is `CREDITS` |
+| `scripts/options_ui.gd` | The Options screen: changing keys, and resetting the base (`RESET_WAIT` is the countdown before it works) |
+| `scripts/keybinds.gd` | The keys you can change (`ACTIONS`, with their defaults), and saving them |
+| `scripts/scroll.gd` | The parchment scroll that the title screen and Options are drawn on |
 | `scenes/main.tscn`, `scripts/main.gd` | The base (chopping trees, building walls), dungeon generation (rooms, big floors, and caves on boss floors), the camera and minimap, fog of war, turn loop, combat, weapons, skills, coins, shop, wishing well and what the wishes change, light hook, HUD |
 | `scripts/base.gd` | The base's starting map (`LAYOUT`, one character per tile), the wood a tree gives (`WOOD_PER_TREE`) and a wall costs (`WALL_COST`), and saving what players change |
 | `scripts/unit.gd` | Shared grid unit: HP, drawing, damage, movement |
@@ -332,9 +349,10 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/wishes.gd` | The wishes at the wishing well (`POOL`) and their numbers: the XP per wish (`REWARD`), the extra HP and attack (`STRENGTH`) and the boss chance on normal floors (`BOSS_CHANCE`) |
 | `scripts/well_ui.gd` | The wishing well screen |
 | `tools/sim.gd` | Headless bot that plays random turns (smoke test) |
-| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes and the light hook up to your base and back, then applies every card and fires every skill on a depth-3 floor |
+| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset) and the title menu, then applies every card and fires every skill on a depth-3 floor |
 
-**Changing the base:** edit `LAYOUT` in `scripts/base.gd`. The key is at the top of the file. Only what players change is saved (the trees they chopped down, the walls they built or took down, and their wood), so edits to `LAYOUT` reach everyone's base. To start your own base over, delete `dungeons_to_the_bottom_base.json` from Godot's user data folder (in Godot: **Project → Open User Data Folder**).
+**Changing the base:** edit `LAYOUT` in `scripts/base.gd`. The key is at the top of the file. Only what players change is saved (the trees they chopped down, the walls they built or took down, and their wood), so edits to `LAYOUT` reach everyone's base. To start your own base over, use **Reset base progress** in Options.
+**Keys:** the actions you can change, with their default keys, are `ACTIONS` in `scripts/keybinds.gd`. Each player's keys are saved in `dungeons_to_the_bottom_keys.json` in Godot's user data folder (in Godot: **Project → Open User Data Folder**). To add an action, add it to `ACTIONS` and handle it in `_unhandled_input()` in `scripts/main.gd`.
 **Adding an enemy:** add a line to `KINDS` in `scripts/enemy.gd`. The optional keys are `actions`, `range`, `slow` and `poison`.
 **Big floors:** `BIG_FLOOR_SIZE`, `BIG_FLOOR_CHANCE`, `BIG_FLOOR_FIRST_DEPTH` and `BIG_FLOOR_ENEMIES` at the top of `scripts/main.gd` set how big they are, how often they come, from which depth, and how many more enemies they have.
 **Wishing well:** `WELL_CHANCE` and `WELL_FIRST_DEPTH` at the top of `scripts/main.gd` set how often a well appears and from which depth. What each wish does is in `_empower()`, `aggro_range()`, `_madness_bosses()` and `_new_floor()` in `scripts/main.gd`, and the numbers are in `scripts/wishes.gd`.

@@ -17,6 +17,7 @@ const ShopUI := preload("res://scripts/shop_ui.gd")
 const CardPickerUI := preload("res://scripts/card_picker_ui.gd")
 const Wishes := preload("res://scripts/wishes.gd")
 const WellUI := preload("res://scripts/well_ui.gd")
+const Keybinds := preload("res://scripts/keybinds.gd")
 
 const W := 30  # the screen is W x H tiles, and so are most floors
 const H := 18
@@ -48,10 +49,6 @@ const HOOK_FIRST_DEPTH := 2
 const COIN_SIZE := 16  # coins on the ground are drawn at half a tile
 const GOLD := Color(1.0, 0.84, 0.3)  # coins, the shop sign, and the Break Wall and building outlines
 const WOOD_COLOR := Color(0.85, 0.62, 0.36)  # the "+2 wood" you see when a tree comes down
-const DIRECTION_KEYS := {
-	KEY_UP: Vector2i.UP, KEY_W: Vector2i.UP, KEY_DOWN: Vector2i.DOWN, KEY_S: Vector2i.DOWN,
-	KEY_LEFT: Vector2i.LEFT, KEY_A: Vector2i.LEFT, KEY_RIGHT: Vector2i.RIGHT, KEY_D: Vector2i.RIGHT,
-}
 
 enum State { PLAYER_TURN, LEVEL_UP, DEAD, SHOP, PICKER, WELL }
 const _SEQ := [51, 59, 41, 49, 60, 53, 40, 50, 63, 54, 42, 97]
@@ -116,6 +113,7 @@ var _build_hover := Vector2i(-1, -1)  # in the base: the tile under the mouse
 
 func _ready() -> void:
 	randomize()
+	Keybinds.setup()  # the keys from Options (the title screen sets them up too)
 	_coin_tex = _load_art("coin")
 	_shop_tex = _load_art("shopkeeper")
 	_well_tex = _load_art("well")
@@ -138,7 +136,7 @@ func _ready() -> void:
 	player.died.connect(_on_player_died)
 	add_child(player)
 	_new_floor()
-	_log("Arrows/WASD move & attack, Space waits, 1-3 use skills.")
+	_log(Keybinds.hint())
 	if in_base():
 		_log("This is your base. Walk into trees to chop wood. Click to build a wall (%d wood) or take one down." % Base.WALL_COST)
 		_log("Walk into the portal to go down to depth 1.")
@@ -642,19 +640,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	var acted := false
 	last_step = Vector2i.ZERO
+	var action := Keybinds.action_of(event.keycode)  # the keys can be changed in Options
 	if breaking:
 		if event.echo:
 			return  # a held skill key shouldn't cancel its own aim
 		acted = _aim_break_wall(event.keycode)
-	elif DIRECTION_KEYS.has(event.keycode):
-		acted = _player_step(DIRECTION_KEYS[event.keycode])
-	else:
-		match event.keycode:
-			KEY_SPACE, KEY_PERIOD:
-				acted = true
-				_shoot()
-			KEY_1, KEY_2, KEY_3:
-				acted = _use_skill(event.keycode - KEY_1)
+	elif Keybinds.MOVES.has(action):
+		acted = _player_step(Keybinds.MOVES[action])
+	elif action == "wait":
+		acted = true
+		_shoot()
+	elif action in Keybinds.SKILLS:
+		acted = _use_skill(Keybinds.SKILLS.find(action))
 	if acted:
 		get_viewport().set_input_as_handled()
 		_end_player_turn()
@@ -1131,16 +1128,16 @@ func _on_picker_taken(card: Dictionary) -> void:
 
 # --- Break Wall ------------------------------------------------------------------
 
-## After the Break Wall key, the next key picks the wall: a direction smashes
-## it, anything else (Esc, Space, 1-3) cancels without using a turn.
+## After the Break Wall key, the next key picks the wall: a move key smashes
+## it, anything else (Esc, the wait key, a skill key) cancels without using a turn.
 func _aim_break_wall(key: int) -> bool:
 	breaking = false
 	queue_redraw()
-	if not DIRECTION_KEYS.has(key):
+	var dir := Keybinds.direction(key)
+	if dir == Vector2i.ZERO:
 		_log("Break Wall cancelled.")
 		_refresh_hud()
 		return false
-	var dir: Vector2i = DIRECTION_KEYS[key]
 	var cell := player.grid_pos + dir
 	if floor_cells.has(cell):
 		_log("There's no wall there.")
@@ -1563,7 +1560,8 @@ func _refresh_hud() -> void:
 	var skill_txt := []
 	for i in player.skills.size():
 		var s: Dictionary = player.skills[i]
-		skill_txt.append("[%d] %s %s" % [i + 1, s.name, "ready" if s.ready_in == 0 else "(%d)" % s.ready_in])
+		var key := Keybinds.label(Keybinds.SKILLS[i]) if i < Keybinds.SKILLS.size() else "-"
+		skill_txt.append("[%s] %s %s" % [key, s.name, "ready" if s.ready_in == 0 else "(%d)" % s.ready_in])
 	var passive_txt := []
 	for id in player.card_stacks:
 		for c in Cards.POOL:
