@@ -118,6 +118,8 @@ Walk into the campfire in your base to sit by it. It doesn't use a turn. Pick on
 - **Burn cards.** Pick cards you hold and throw them into the fire for wood: **1** for a common card, **2** for a rare, **3** for an epic and **5** for a legendary. Each copy of a passive and each skill upgrade is its own card. A burned card is gone for the rest of the run, and so is what it did (healing it gave you stays). Burn your last copy of a skill to free its slot. Your cards only last for one run, so this is for when a [light hook](#light-hook) brings you home in the middle of one.
 - **Base upgrades.** Buying the land around your base. Coming soon.
 
+![Your stats in Stories](docs/campfire-stories.png)
+
 ![Picking cards to burn](docs/campfire-burn.png)
 
 ---
