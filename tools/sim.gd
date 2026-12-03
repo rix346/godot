@@ -38,7 +38,7 @@ func _initialize():
 		var ev = InputEventKey.new(); ev.pressed = true
 		# bias toward nearest enemy / stairs
 		ev.keycode = keys.pick_random()
-		var tgt = main.stairs if main.stairs.x >= 0 else (main.enemies[0].grid_pos if main.enemies.size() else main.player.grid_pos)
+		var tgt = main.stairs if main.stairs != main.NOWHERE else (main.enemies[0].grid_pos if main.enemies.size() else main.player.grid_pos)
 		if randf() < 0.7:
 			var p = main.astar.get_id_path(main.player.grid_pos, tgt)
 			if p.size() > 1:

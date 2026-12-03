@@ -301,8 +301,8 @@ func check_rules(main) -> void:
 	main.floors_without_shop = 2
 	for e in main.enemies.duplicate():
 		e.take_damage(e.hp)
-	check(main.stairs.x >= 0, "stairs after clearing")
-	check(main.shop.x >= 0 and main.astar.is_point_solid(main.shop), "shop spawned (%s)" % main.shop)
+	check(main.stairs != main.NOWHERE, "stairs after clearing")
+	check(main.shop != main.NOWHERE and main.astar.is_point_solid(main.shop), "shop spawned (%s)" % main.shop)
 	for x in range(main.shop.x - 1, main.shop.x + 2):
 		for y in range(main.shop.y - 1, main.shop.y + 2):
 			check(main.floor_cells.has(Vector2i(x, y)), "shop needs floor all around")
@@ -533,7 +533,7 @@ func check_depth_rules(main) -> void:
 	player.coin_magnet = false
 	main.coins.clear()
 	cow.take_damage(cow.hp)
-	check(main.enemies.is_empty() and main.stairs.x >= 0, "killing the Cow brings the stairs")
+	check(main.enemies.is_empty() and main.stairs != main.NOWHERE, "killing the Cow brings the stairs")
 	check(main.coins.get(cow.grid_pos, 0) == Cow.COINS, "the Cow drops %d coins" % Cow.COINS)
 	main.state = main.State.PLAYER_TURN
 
@@ -677,7 +677,7 @@ func check_big_floor_rules(main) -> void:
 	main.floors_without_shop = 2  # the next cleared floor always gets a shop
 	main._floor_cleared()
 	check(main.seen_cells.has(main.stairs), "the stairs are marked on a big floor")
-	check(main.shop.x >= 0 and main.seen_cells.has(main.shop), "the shopkeeper is marked on a big floor")
+	check(main.shop != main.NOWHERE and main.seen_cells.has(main.shop), "the shopkeeper is marked on a big floor")
 	await process_frame  # draw the big floor and its minimap once
 	main.big_floor_chance = 0.0
 	main.depth = 3
@@ -718,18 +718,18 @@ func check_well_rules(main) -> void:
 	main._new_floor()
 	clear_enemies(main)
 	main._floor_cleared()
-	check(main.well.x < 0, "no wishing well on depth 1")
+	check(main.well == main.NOWHERE, "no wishing well on depth 1")
 
 	# From depth 2 it stands in an open spot, apart from the stairs and the shopkeeper.
 	main.depth = 3
 	main._new_floor()
-	check(main.well.x < 0, "a floor has no well until it's cleared")
+	check(main.well == main.NOWHERE, "a floor has no well until it's cleared")
 	clear_enemies(main)
 	main.floors_without_shop = 2  # a shopkeeper too
 	main._floor_cleared()
 	var well: Vector2i = main.well
-	check(well.x >= 0 and main.astar.is_point_solid(well), "a cleared floor can get a wishing well (%s)" % well)
-	check(main.shop.x >= 0 and well != main.stairs and main._cheb(well, main.shop) > 1, "the well isn't on the stairs or next to the shopkeeper")
+	check(well != main.NOWHERE and main.astar.is_point_solid(well), "a cleared floor can get a wishing well (%s)" % well)
+	check(main.shop != main.NOWHERE and well != main.stairs and main._cheb(well, main.shop) > 1, "the well isn't on the stairs or next to the shopkeeper")
 	for x in range(well.x - 1, well.x + 2):
 		for y in range(well.y - 1, well.y + 2):
 			check(main.floor_cells.has(Vector2i(x, y)), "the well has floor all around")
@@ -848,10 +848,10 @@ func check_well_rules(main) -> void:
 	main._build_astar()
 	main.stairs = Vector2i(5, 5)
 	main.shop = Vector2i(3, 3)
-	main.well = Vector2i(-1, -1)
+	main.well = main.NOWHERE
 	main.well_chance = 1.0
 	main._maybe_spawn_well()
-	check(main.well.x < 0, "the well never stands next to the shopkeeper (%s)" % main.well)
+	check(main.well == main.NOWHERE, "the well never stands next to the shopkeeper (%s)" % main.well)
 	main.well_chance = 0.0
 
 	# Loud Steps: one wish doubles how far away enemies notice you, and every
@@ -900,7 +900,7 @@ func check_well_rules(main) -> void:
 	check(player.xp == 3 + 10 * 5, "with no wishes the Cow gives its normal XP (%d)" % (player.xp - 3))
 	player.xp_mult = xp_mult
 	main.coins.clear()
-	main.stairs = Vector2i(-1, -1)
+	main.stairs = main.NOWHERE
 
 	# On a big floor the well is marked on the map and minimap once the floor is clear.
 	main.big_floor_chance = 1.0
@@ -909,7 +909,7 @@ func check_well_rules(main) -> void:
 	clear_enemies(main)
 	main.seen_cells.clear()
 	main._floor_cleared()
-	check(main.well.x >= 0 and main.seen_cells.has(main.well), "the well is marked on a big floor")
+	check(main.well != main.NOWHERE and main.seen_cells.has(main.well), "the well is marked on a big floor")
 	await process_frame  # draw the minimap with the well on it
 	main.big_floor_chance = 0.0
 	main.well_chance = 0.0
@@ -933,20 +933,20 @@ func check_hook_rules(main) -> void:
 	main._new_floor()
 	clear_enemies(main)
 	main._floor_cleared()
-	check(main.hook.x < 0, "no light hook on depth 1")
+	check(main.hook == main.NOWHERE, "no light hook on depth 1")
 
 	# From depth 2 it hangs in an open spot, not right next to the stairs, the
 	# shopkeeper or the well, and you can step on it.
 	main.depth = 3
 	main._new_floor()
-	check(main.hook.x < 0, "a floor has no light hook until it's cleared")
+	check(main.hook == main.NOWHERE, "a floor has no light hook until it's cleared")
 	clear_enemies(main)
 	main.floors_without_shop = 2  # a shopkeeper and a well too
 	main.well_chance = 1.0
 	main._floor_cleared()
 	var hook: Vector2i = main.hook
-	check(hook.x >= 0 and not main.astar.is_point_solid(hook), "a cleared floor can get a light hook (%s)" % hook)
-	check(main.shop.x >= 0 and main.well.x >= 0, "the shopkeeper and the well are there too")
+	check(hook != main.NOWHERE and not main.astar.is_point_solid(hook), "a cleared floor can get a light hook (%s)" % hook)
+	check(main.shop != main.NOWHERE and main.well != main.NOWHERE, "the shopkeeper and the well are there too")
 	check(main._cheb(hook, main.stairs) > 1 and main._cheb(hook, main.shop) > 1 and main._cheb(hook, main.well) > 1, "the hook isn't right next to the stairs, the shopkeeper or the well")
 	for x in range(hook.x - 1, hook.x + 2):
 		for y in range(hook.y - 1, hook.y + 2):
@@ -964,10 +964,10 @@ func check_hook_rules(main) -> void:
 	player.place(Vector2i(1, 1))
 	for middle in ["stairs", "shop", "well"]:
 		for what in ["stairs", "shop", "well"]:
-			main.set(what, Vector2i(3, 3) if what == middle else Vector2i(-1, -1))
-		main.hook = Vector2i(-1, -1)
+			main.set(what, Vector2i(3, 3) if what == middle else main.NOWHERE)
+		main.hook = main.NOWHERE
 		main._maybe_spawn_hook()
-		check(main.hook.x < 0, "no hook right next to the %s (%s)" % [middle, main.hook])
+		check(main.hook == main.NOWHERE, "no hook right next to the %s (%s)" % [middle, main.hook])
 	main.floor_cells = keep[0]
 	main.stairs = keep[1]
 	main.shop = keep[2]
@@ -979,12 +979,12 @@ func check_hook_rules(main) -> void:
 	main._new_floor()
 	clear_enemies(main)
 	main._floor_cleared()
-	check(main.hook.x < 0, "with a 0% chance no hook appears")
+	check(main.hook == main.NOWHERE, "with a 0% chance no hook appears")
 	main.depth = 5
 	main._new_floor()
 	clear_enemies(main)
 	main._floor_cleared()
-	check(main.is_boss_floor() and main.hook.x >= 0, "a cleared boss floor always gets a light hook")
+	check(main.is_boss_floor() and main.hook != main.NOWHERE, "a cleared boss floor always gets a light hook")
 
 	# Stepping on it takes you up to your base, with everything you had.
 	main.wishes = {"challenge": 1}
@@ -1007,7 +1007,7 @@ func check_hook_rules(main) -> void:
 		if x >= 0:
 			start = Vector2i(x, y)
 	check(main.in_base() and main.return_depth == 6, "the light hook takes you up to your base (depth %d, back to %d)" % [main.depth, main.return_depth])
-	check(player.grid_pos == start and main.enemies.is_empty() and main.stairs.x >= 0, "you arrive on the @, with the portal there and no enemies")
+	check(player.grid_pos == start and main.enemies.is_empty() and main.stairs != main.NOWHERE, "you arrive on the @, with the portal there and no enemies")
 	check(player.level == level and player.card_stacks == stacks and player.weapon.get("id", "") == "sword" and player.skills.map(func(s): return s.id) == skills, "you keep your level, cards, weapon and skills")
 	check(player.coins == 17 and main._wish("challenge") == 1 and player.max_hp == max_hp, "you keep your coins, wishes and max HP")
 	check(player.hp >= max_hp / 2 and player.hp <= max_hp / 2 + 1, "the hook doesn't heal you (%d of %d)" % [player.hp, max_hp])
@@ -1038,7 +1038,7 @@ func check_hook_rules(main) -> void:
 	clear_enemies(main)
 	main.seen_cells.clear()
 	main._floor_cleared()
-	check(main.hook.x >= 0 and main.seen_cells.has(main.hook), "the light hook is marked on a big floor")
+	check(main.hook != main.NOWHERE and main.seen_cells.has(main.hook), "the light hook is marked on a big floor")
 	await process_frame  # draw the minimap with the hook on it
 	main.big_floor_chance = 0.0
 	main.hook_chance = 0.0
@@ -1482,6 +1482,14 @@ func check_land_rules(main) -> void:
 		for b in spawns:
 			if a != b and maxi(absi(a.x - b.x), absi(a.y - b.y)) < 3:
 				apart = false
+	var appear := Vector2i.ZERO  # the @ in LAYOUT, where you appear
+	for y in Base.LAYOUT.size():
+		if Base.LAYOUT[y].contains("@"):
+			appear = Vector2i(Base.LAYOUT[y].find("@"), y)
+	for p in Base.PLOT_NAMES:
+		var inner := Base.inner_rect(p)
+		var closest := appear.clamp(inner.position, inner.end - Vector2i.ONE)
+		check(inner.size == Base.PLOT - Vector2i(Base.SHORE, Base.SHORE) * 2 and main._dist(closest, appear) > Enemy.AGGRO_RANGE, "enemies put back inside the %s land are too far off to notice you where you appear" % Base.PLOT_NAMES[p])
 	check(spawns.size() == Base.PLOT_ENEMIES and apart and spawns.all(func(c): return Rect2i(Vector2i(Base.SHORE, Base.SHORE), Base.PLOT - Vector2i(Base.SHORE, Base.SHORE) * 2).has_point(c)), "enemies start away from the plot's sides and each other (%s)" % [spawns])
 
 	# Prices, and which plots are for sale.
@@ -1525,7 +1533,7 @@ func check_land_rules(main) -> void:
 	check(main.visible_cells.size() == main.W * main.H * 2 and main.visible_cells.has(Vector2i(3, -3)), "the new land is lit")
 	var on_north: Array = main.enemies.filter(func(e): return Base.plot_of(e.grid_pos) == north)
 	check(on_north.size() == Base.PLOT_ENEMIES and main.enemies.size() == Base.PLOT_ENEMIES, "%d enemies live on the new land (%d)" % [Base.PLOT_ENEMIES, on_north.size()])
-	check(on_north.all(func(e): return e.stat_depth == level and main.floor_cells.has(e.grid_pos)), "they're as strong as on depth %d, your level" % level)
+	check(on_north.all(func(e): return e.stat_depth == level and main.floor_cells.has(e.grid_pos) and e.plot == north), "they're as strong as on depth %d, your level, and belong to that land" % level)
 	var saved: Dictionary = Base.load_changes(main.base_save_path)
 	check(saved.plots.get(north) == main.land[north] and saved.wood == 22 and saved.enemies.size() == Base.PLOT_ENEMIES, "the new land and its enemies are saved")
 	labels = texts(ui._land_grid)
@@ -1542,7 +1550,7 @@ func check_land_rules(main) -> void:
 	check(not main.land.has(Vector2i(1, 1)) and main.wood == 1000, "land that isn't next to yours isn't sold")
 	main.wood = 22
 
-	# Enemies on your land never leave their plot.
+	# Enemies on your land come after you anywhere on it.
 	clear_enemies(main)
 	var x := -1
 	for cx in range(1, main.W - 1):
@@ -1554,33 +1562,51 @@ func check_land_rules(main) -> void:
 		main.astar.set_point_solid(Vector2i(x, y), false)
 	var goblin := Enemy.new()
 	goblin.setup(Enemy.KINDS[2], 1)
+	goblin.plot = north
 	main._add_enemy(goblin, Vector2i(x, -2))
 	player.place(Vector2i(x, 2))
-	var hp: int = player.hp
 	for i in 3:
 		press(main, KEY_SPACE)
-	check(goblin.grid_pos == Vector2i(x, -1) and player.hp == hp, "an enemy comes after you, but stops at the edge of its land (%s)" % goblin.grid_pos)
+	check(goblin.grid_pos == Vector2i(x, 1), "an enemy follows you off its land, into the middle of your base (%s)" % goblin.grid_pos)
+	var summary: Dictionary = main._land_summary()
+	check(summary.plots[north].enemies == 1 and summary.plots[Base.HOME].enemies == 0, "the campfire's map counts it with the land it came with")
 
-	# Enemies stay where they were, as hurt as they were.
+	# Enemies are saved as hurt as they were. Back in your base, one that
+	# stayed on its land is where it was, and one that followed you is back on
+	# its own land.
 	var elite := Enemy.new()
 	elite.setup(Enemy.KINDS[4], 4)
 	elite.make_elite()
-	main._add_enemy(elite, Vector2i(x, -1) + Vector2i.UP)
+	elite.plot = north
+	var deep: Vector2i = main._free_spots(Base.inner_rect(north)).front()
+	main._add_enemy(elite, deep)
 	var elite_hp: int = elite.max_hp
 	goblin.hp = 3
 	player.place(main.stairs + Vector2i.LEFT)
 	press(main, KEY_RIGHT)  # through the portal, which saves them
 	check(main.depth == 1, "the portal still leads down")
+	var saved_plots: Array = Base.load_changes(main.base_save_path).enemies.map(func(v): return v.plot)
+	check(saved_plots == [north, north], "each enemy is saved with the land it came with (%s)" % [saved_plots])
 	main.depth = 0
 	main._new_floor()
-	var back: Array = main.enemies.map(func(e): return [e.kind_name, e.stat_depth, e.elite, e.hp, e.grid_pos])
-	check(back == [["Goblin", 1, false, 3, Vector2i(x, -1)], ["Orc", 4, true, elite_hp, Vector2i(x, -2)]], "enemies on your land come back where they were (%s)" % [back])
+	var back: Array = main.enemies.map(func(e): return [e.kind_name, e.stat_depth, e.elite, e.hp, e.plot])
+	check(back == [["Orc", 4, true, elite_hp, north], ["Goblin", 1, false, 3, north]], "enemies on your land come back as hurt as they were (%s)" % [back])
+	check(main.enemies[0].grid_pos == deep, "one that stayed on its land is where it was (%s)" % main.enemies[0].grid_pos)
+	var home_again: Vector2i = main.enemies[1].grid_pos
+	check(Base.inner_rect(north).has_point(home_again) and main.floor_cells.has(home_again), "one that followed you is back on its own land, far from where you appear (%s)" % home_again)
 	var portal: Vector2i = main.stairs
 	main.enemies[0].take_damage(main.enemies[0].hp)
 	check(Base.load_changes(main.base_save_path).enemies.size() == 1 and not main.log_lines.has("The land to the north is safe now."), "a killed enemy is gone for good")
+	main.enemies[0].place(Vector2i(x, 1))  # it followed you into the middle of your base
 	main.enemies[0].take_damage(main.enemies[0].hp)
 	check(main.enemies.is_empty() and Base.load_changes(main.base_save_path).enemies.is_empty(), "killed enemies are gone for good")
 	check(main.stairs == portal and main.log_lines.has("The land to the north is safe now."), "clearing your land doesn't move the portal (%s)" % [main.log_lines])
+	sit_by_fire(main)
+	press(ui, KEY_3)
+	ui._pick_plot(north)
+	check(ui._note.text == "The land to the north is yours, and its enemies are all dead.", "the campfire says so (%s)" % ui._note.text)
+	press(ui, KEY_ESCAPE)
+	press(ui, KEY_ESCAPE)
 
 	# Chopping and building on the new land is saved too.
 	var tree := Vector2i(-1, -1)
@@ -1601,6 +1627,7 @@ func check_land_rules(main) -> void:
 	main._build_at(spot)
 	var rat := Enemy.new()
 	rat.setup(Enemy.KINDS[0], 1)
+	rat.plot = north
 	main._add_enemy(rat, spot)
 	check(not main._build_at(spot), "you can't build on an enemy")
 	check(not main._build_at(Vector2i(-1, 5)) and not main._can_break(Vector2i(-1, 5)) and not main._can_break(Vector2i(x, -main.H - 1)), "or on land you don't own, or break into it")
@@ -1629,10 +1656,23 @@ func check_land_rules(main) -> void:
 	# Odd things in the save are skipped; all 8 plots make a 3 x 3 screen base.
 	var f := FileAccess.open(main.base_save_path, FileAccess.WRITE)
 	f.store_string(JSON.stringify({version = 2, wood = 5, plots = {"0,-1": ["...."], "5,5": open_plot(), "0,0": open_plot(), "1,0": open_plot()},
-		enemies = [{kind = "Dragon", depth = 2, hp = 9, cell = [35, 5]}, {kind = "Rat", depth = 2, hp = 3, cell = [-5, 5]}, {kind = "Rat", depth = 2, hp = 3, cell = [35, 5]}]}))
+		enemies = [{kind = "Bat", depth = 2, hp = 3, cell = [5, 5], plot = [1, 0]}, {kind = "Dragon", depth = 2, hp = 9, cell = [35, 5]},
+			{kind = "Rat", depth = 2, hp = 3, cell = [-5, 5]}, {kind = "Rat", depth = 2, hp = 3, cell = [40, 8], plot = [0, -1]}, {kind = "Rat", depth = 2, hp = 3, cell = [35, 5]}]}))
 	f.close()
 	main._new_floor()
-	check(main.land.keys() == [Vector2i(1, 0)] and main.enemies.size() == 1 and main.enemies[0].grid_pos == Vector2i(35, 5), "odd plots and enemies in the save are skipped (%s)" % [main.land.keys()])
+	var found: Array = main.enemies.map(func(e): return [e.kind_name, e.plot])
+	check(main.land.keys() == [Vector2i(1, 0)] and found == [["Rat", Vector2i(1, 0)], ["Bat", Vector2i(1, 0)]], "odd plots and enemies in the save are skipped (%s, %s)" % [main.land.keys(), found])
+	check(main.enemies[0].grid_pos == Vector2i(35, 5) and Base.inner_rect(Vector2i(1, 0)).has_point(main.enemies[1].grid_pos), "an enemy saved without its land belongs to the land it's on, and one in the middle of your base goes back to its own")
+	var forest := []  # all trees but one open tile
+	for y in Base.PLOT.y:
+		forest.append("T".repeat(Base.PLOT.x))
+	forest[5] = "TTTTT." + "T".repeat(Base.PLOT.x - 6)
+	f = FileAccess.open(main.base_save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({version = 2, plots = {"1,0": forest},
+		enemies = [{kind = "Rat", depth = 1, hp = 3, cell = [5, 5], plot = [1, 0]}, {kind = "Orc", depth = 1, hp = 9, cell = [35, 5], plot = [1, 0]}]}))
+	f.close()
+	main._new_floor()
+	check(main.enemies.size() == 1 and main.enemies[0].kind_name == "Orc" and main.enemies[0].grid_pos == Vector2i(35, 5), "one that stayed on its land keeps its spot before the ones that wandered off are put back (%s)" % [main.enemies.map(func(e): return e.kind_name)])
 	var full := {}
 	for p in Base.PLOT_NAMES:
 		full["%d,%d" % [p.x, p.y]] = open_plot()
@@ -1646,6 +1686,22 @@ func check_land_rules(main) -> void:
 	check(ui._buy_button.text == "You own all the land" and ui._buy_button.disabled and texts(ui._land_grid).count("Locked") == 0, "and there's no more land to buy")
 	press(ui, KEY_ESCAPE)
 	press(ui, KEY_ESCAPE)
+
+	# Tiles left and above your base's corner are real tiles now: no shop,
+	# well or light hook hides at (-1, -1).
+	check(main.shop == main.NOWHERE and main.well == main.NOWHERE and main.hook == main.NOWHERE, "there's no shop, well or light hook in your base")
+	player.place(Vector2i(0, -1))
+	press(main, KEY_LEFT)
+	check(player.grid_pos == Vector2i(-1, -1) and main.state == main.State.PLAYER_TURN and main.depth == 0 and not main._shop_ui.visible and not main._well_ui.visible,
+		"the north-west land's corner tile is just ground, with no hidden shop (%s)" % [player.grid_pos])
+	var near_you := Enemy.new()
+	near_you.setup(Enemy.KINDS[0], 1)
+	main._add_enemy(near_you, Vector2i(1, -1))
+	var far_west := Enemy.new()
+	far_west.setup(Enemy.KINDS[0], 1)
+	main._add_enemy(far_west, Vector2i(-6, -2))
+	check(main._nearest_enemy(3, Vector2i(-5, -2)) == far_west and main._nearest_enemy(3) == near_you, "chain lightning finds the nearest enemy on the west side of your land too")
+	clear_enemies(main)
 
 	DirAccess.remove_absolute(main.base_save_path)
 	main._new_floor()
