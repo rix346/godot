@@ -4,7 +4,7 @@ A turn-based dungeon crawler made in Godot. Every run starts in your base, a cal
 
 ![Title screen](docs/title.png)
 
-**Contents:** [Running the game](#running-the-game) · [How to play](#how-to-play) · [Controls](#controls) · [Options](#options) · [Your base](#your-base) · [Enemies](#enemies) · [Boss floors](#boss-floors) · [Big floors](#big-floors) · [Coins and the shop](#coins-and-the-shop) · [Wishing well](#wishing-well) · [Light hook](#light-hook) · [Cards](#cards) · [Weapons](#weapons) · [Skills](#skills) · [Passives](#passives) · [Adding art](#adding-art) · [For developers](#for-developers) · [Credits](#credits)
+**Contents:** [Running the game](#running-the-game) · [How to play](#how-to-play) · [Controls](#controls) · [Options](#options) · [Your base](#your-base) · [Campfire](#campfire) · [Enemies](#enemies) · [Boss floors](#boss-floors) · [Big floors](#big-floors) · [Coins and the shop](#coins-and-the-shop) · [Wishing well](#wishing-well) · [Light hook](#light-hook) · [Cards](#cards) · [Weapons](#weapons) · [Skills](#skills) · [Passives](#passives) · [Adding art](#adding-art) · [For developers](#for-developers) · [Credits](#credits)
 
 ---
 
@@ -38,7 +38,7 @@ To try a change before it's merged, go to **Current Branch → Pull Requests**, 
 
 ![Gameplay](docs/game.png)
 
-- **Your base.** Every run starts in your base. There are no enemies there. Chop down trees for wood and build walls with it. Walk into the portal to go down to depth 1. See [Your base](#your-base).
+- **Your base.** Every run starts in your base. There are no enemies there. Chop down trees for wood and build walls with it. Sit by the campfire to look back on your runs. Walk into the portal to go down to depth 1. See [Your base](#your-base) and [Campfire](#campfire).
 - **It's turn-based.** Nothing moves until you do. After each of your actions, every enemy takes its turn.
 - **Attack by walking into an enemy.** With a melee weapon or your fists, that hits for **2× your attack** (the ATK in the bar at the bottom). Holding a bow it's a plain 1× hit, since the bow does its damage by shooting.
 - **Healing.** You heal **1 HP every 10 turns** on your own, and 30% of your max HP every time you take the stairs. Cards like Second Wind, Vampiric Fangs, Bloodlust and Mend heal more.
@@ -73,6 +73,7 @@ These are the default keys. You can change the keys for moving, waiting and skil
 | 1, 2, 3 or click | Pick a card on the level-up screen, buy one in the shop, or make a wish at the well |
 | Walk into the shopkeeper | Open the shop (doesn't use a turn) |
 | Walk into the wishing well | See the wishes (doesn't use a turn) |
+| Walk into the campfire in your base | Sit by the fire: your stats, and burning cards for wood (doesn't use a turn) |
 | Step on the light hook | Go up to your base in the middle of a run |
 | R | Go back to your base after dying, or reroll the shop's cards (5 coins) |
 | Esc | Leave the shop or the well, cancel Break Wall, or go back to the title screen |
@@ -100,9 +101,26 @@ Every run starts in your base, and when you die, **R** brings you back there. A 
 - **Chop trees.** Walk into a tree to chop it down. You get **2 wood**, and the tree leaves open ground. Chopping uses a turn, like an attack. Trees don't grow back. The bar at the bottom shows your wood.
 - **Build.** Click open ground to put a wall there for **1 wood**, and click a wall to take it down and get the wood back. Building doesn't use a turn. The gold outline shows where a click will build, and it turns red when you don't have the wood. You can't build on trees, water, the campfire, the portal, where you stand, or the spot where you appear.
 - **It's saved.** Your walls, the trees you've chopped down and your wood stay after you die and after you quit the game. In the browser version on itch.io they're saved in your browser. Private windows and clearing your browsing data lose them. To start your base over, use **Reset base progress** in [Options](#options).
+- **Sit by the campfire.** Walk into it to see your stats and burn cards for wood. See [Campfire](#campfire).
 - **Go down.** Walk into the portal between the four stones to start the run on depth 1, or to go back to your run after a light hook.
 
-More is planned for the base later, like people to meet, crafting and upgrades.
+Buying the land around your base comes next. More is planned later, like people to meet and crafting.
+
+---
+
+## Campfire
+
+![The campfire's three cards](docs/campfire.png)
+
+Walk into the campfire in your base to sit by it. It doesn't use a turn. Pick one of its three cards with a click or **1**, **2**, **3**. **Esc** goes back, then leaves.
+
+- **Stories.** Your stats: this run so far (your level, deepest depth, kills, turns and coins), your best run (deepest depth, highest level, most kills, most turns), all your runs together (runs, enemies killed, bosses beaten, coins found, wishes made, trees chopped and cards burned), and how your last run ended and what killed you. They're saved, so they stay after you quit. Runs from before the campfire was added aren't counted.
+- **Burn cards.** Pick cards you hold and throw them into the fire for wood: **1** for a common card, **2** for a rare, **3** for an epic and **5** for a legendary. Each copy of a passive and each skill upgrade is its own card. A burned card is gone for the rest of the run, and so is what it did (healing it gave you stays). Burn your last copy of a skill to free its slot. Your cards only last for one run, so this is for when a [light hook](#light-hook) brings you home in the middle of one.
+- **Base upgrades.** Buying the land around your base. Coming soon.
+
+![Your stats in Stories](docs/campfire-stories.png)
+
+![Picking cards to burn](docs/campfire-burn.png)
 
 ---
 
@@ -227,7 +245,7 @@ From depth 2, when you clear a floor a **light hook** sometimes appears: 20% of 
 
 **Step on it** to be pulled up to [your base](#your-base) in the middle of a run. You keep everything: your HP, level, cards, weapon, skills, coins and wishes. Coins still lying on the floor are left behind, like with the stairs. Poison wears off at home.
 
-In the base you can chop trees and build as usual, and the bar at the bottom shows where the portal goes. When you're ready, **walk into the portal** to go back down to the **next depth**, as if you'd taken the stairs. You heal 30% of your max HP on the way down, like on the stairs.
+In the base you can chop trees and build as usual, burn cards you don't want at the [campfire](#campfire) for wood, and the bar at the bottom shows where the portal goes. When you're ready, **walk into the portal** to go back down to the **next depth**, as if you'd taken the stairs. You heal 30% of your max HP on the way down, like on the stairs.
 
 ---
 
@@ -322,6 +340,7 @@ All art lives in [`art/`](art/README.md) and is picked up **by file name**. Drop
 - Wishing well: `well.png` (32×32, drawn darker once it's dry). Icons on the wish cards: `wish_challenge.png`, `wish_boss_madness.png`, `wish_loud_steps.png` (32×32). Until they exist, the well is a ring of stones around blue water, and the wish cards have no icon.
 - Bosses: `cow.png` (32×32). Until it exists, the Cow is a white square with a `C`.
 - Your base: `base_floor.png`, `base_wall.png`, `tree.png`, `water.png`, `campfire.png` and `portal.png` (32×32). Until they exist, the base is drawn with plain shapes.
+- Campfire: pictures on its three cards, `campfire_stories.png`, `campfire_burn.png` and `campfire_land.png` (32×32). Until they exist, the cards have no picture.
 
 The full list is in [art/README.md](art/README.md). **Commit each `.png` together with its `.png.import` file.**
 
@@ -343,13 +362,15 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/player.gd` | XP, levels and the stats cards change |
 | `scripts/enemy.gd` | Enemy types (`KINDS`), depth scaling, the tougher mix deeper down (`random_kind`) and elites |
 | `scripts/cow.gd` | The Cow boss: its stats, its three big attacks and when it uses them |
-| `scripts/cards.gd` | Every card (`POOL`), offer rules and effects |
+| `scripts/cards.gd` | Every card (`POOL`), offer rules and effects, and undoing a card when it's burned (`remove()`) |
 | `scripts/level_up_ui.gd` | The 3-card pick screen |
 | `scripts/shop_ui.gd` | The shop screen. Prices are in `PRICES`, the reroll cost in `REROLL_PRICE` |
 | `scripts/wishes.gd` | The wishes at the wishing well (`POOL`) and their numbers: the XP per wish (`REWARD`), the extra HP and attack (`STRENGTH`) and the boss chance on normal floors (`BOSS_CHANCE`) |
 | `scripts/well_ui.gd` | The wishing well screen |
+| `scripts/campfire_ui.gd` | The campfire screen: Stories, burning cards (the wood for each rarity is `BURN_WOOD`) and base upgrades |
+| `scripts/stats.gd` | Your stats over every run (`START` lists them), and saving them |
 | `tools/sim.gd` | Headless bot that plays random turns (smoke test) |
-| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset) and the title menu, then applies every card and fires every skill on a depth-3 floor |
+| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards) and that burning any card undoes it, then applies every card and fires every skill on a depth-3 floor |
 
 **Changing the base:** edit `LAYOUT` in `scripts/base.gd`. The key is at the top of the file. Only what players change is saved (the trees they chopped down, the walls they built or took down, and their wood), so edits to `LAYOUT` reach everyone's base. To start your own base over, use **Reset base progress** in Options.
 **Keys:** the actions you can change, with their default keys, are `ACTIONS` in `scripts/keybinds.gd`. Each player's keys are saved in `dungeons_to_the_bottom_keys.json` in Godot's user data folder (in Godot: **Project → Open User Data Folder**). To add an action, add it to `ACTIONS` and handle it in `_unhandled_input()` in `scripts/main.gd`.
@@ -358,7 +379,8 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 **Wishing well:** `WELL_CHANCE` and `WELL_FIRST_DEPTH` at the top of `scripts/main.gd` set how often a well appears and from which depth. What each wish does is in `_empower()`, `aggro_range()`, `_madness_bosses()` and `_new_floor()` in `scripts/main.gd`, and the numbers are in `scripts/wishes.gd`.
 **Light hook:** `HOOK_CHANCE` and `HOOK_FIRST_DEPTH` at the top of `scripts/main.gd` set how often a light hook appears and from which depth (a cleared boss floor always gets one). `_hook_up()` takes you up to the base, and `return_depth` is the depth the portal takes you back down to.
 **Adding a boss:** make a script that extends `scripts/enemy.gd`, like `scripts/cow.gd`, with a `boss_turn(game)` function. `main.gd` calls it instead of the normal enemy turn. Tiles you put in its `danger` list are marked on the map (`danger_color`). Spawn it in `_spawn_boss()` in `main.gd`.
-**Adding a card:** add an entry to `POOL` in `scripts/cards.gd`. Passives go in `apply()`, skills in `_use_skill()` in `main.gd`, and weapons use keys like `atk`, `crit`, `reach`, `ranged`.
+**Adding a card:** add an entry to `POOL` in `scripts/cards.gd`. Passives go in `apply()`, and what undoes them (for burning) in `remove()`. Skills go in `_use_skill()` in `main.gd`, and weapons use keys like `atk`, `crit`, `reach`, `ranged`.
+**Stats:** each player's stats are saved in `dungeons_to_the_bottom_stats.json` in Godot's user data folder. To add one, add it to `START` in `scripts/stats.gd`, count it in `scripts/main.gd`, and show it in `_fill_stories()` in `scripts/campfire_ui.gd`.
 
 Run the tests from the project folder:
 

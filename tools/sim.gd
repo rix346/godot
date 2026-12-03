@@ -1,11 +1,13 @@
 extends SceneTree
 # Headless smoke test: plays random turns and auto-picks cards.
 const Keybinds := preload("res://scripts/keybinds.gd")
+const Stats := preload("res://scripts/stats.gd")
 
 
 func _initialize():
 	Keybinds.save_path = "user://sim_keys.json"  # not your real keys: the bot presses the default ones
 	DirAccess.remove_absolute(Keybinds.save_path)
+	Stats.save_path = "user://sim_stats.json"  # and not your real stats
 	var main = load("res://scenes/main.tscn").instantiate()
 	main.base_save_path = "user://sim_base.json"  # not your real base: the bot can walk into trees and chop them
 	DirAccess.remove_absolute(main.base_save_path)
@@ -30,6 +32,9 @@ func _initialize():
 			if randf() < 0.5: main._well_ui._pick(randi() % main._well_ui._cards.size())
 			else: main._well_ui._close()
 			continue
+		if main.state == main.State.CAMPFIRE:
+			main._campfire_ui._close()
+			continue
 		var ev = InputEventKey.new(); ev.pressed = true
 		# bias toward nearest enemy / stairs
 		ev.keycode = keys.pick_random()
@@ -42,5 +47,9 @@ func _initialize():
 		main._unhandled_input(ev)
 	print("turn ", main.turn, " depth ", main.depth, " lvl ", main.player.level, " picks ", picks, " hp ", main.player.hp, "/", main.player.max_hp, " coins ", main.player.coins, " wishes ", main.wishes, " stacks ", main.player.card_stacks)
 	print(main._hud.text)
-	DirAccess.remove_absolute(main.base_save_path)
+	print("stats ", main.stats)
+	var base_path: String = main.base_save_path
+	main.free()  # it saves the stats as it goes, so the files are removed after
+	for path in [base_path, Stats.save_path]:
+		DirAccess.remove_absolute(path)
 	quit()
