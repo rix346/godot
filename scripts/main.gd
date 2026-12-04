@@ -1355,7 +1355,7 @@ func _follow_keys(event: InputEventKey) -> bool:
 			return _seq_pos > 1
 		_seq_pos = 0
 		state = State.PICKER
-		_picker.open(player)
+		_picker.open(player, wishes)
 		return true
 	_seq_pos = 1 if c != 0 and c == _SEQ[0] ^ 90 else 0
 	return false
@@ -1364,6 +1364,19 @@ func _follow_keys(event: InputEventKey) -> bool:
 func _on_picker_taken(card: Dictionary) -> void:
 	_gain_card(card)
 	_log("Picked %s." % card.name)
+	_refresh_hud()
+
+
+func _on_picker_wished(wish: Dictionary) -> void:
+	wishes[wish.id] = _wish(wish.id) + 1
+	_log("Picked the %s wish. It starts on the next floor." % wish.name)
+	queue_redraw()
+	_refresh_hud()
+
+
+func _on_picker_coins(amount: int) -> void:
+	player.coins += amount
+	_log("Picked %d coins." % amount)
 	_refresh_hud()
 
 
@@ -1903,6 +1916,8 @@ func _build_hud() -> void:
 	add_child(_well_ui)
 	_picker = CardPickerUI.new()
 	_picker.taken.connect(_on_picker_taken)
+	_picker.wished.connect(_on_picker_wished)
+	_picker.coins_added.connect(_on_picker_coins)
 	_picker.closed.connect(_on_shop_closed)  # same as leaving the shop: back to playing
 	add_child(_picker)
 	_campfire_ui = CampfireUI.new()
