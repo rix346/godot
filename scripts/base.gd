@@ -2,23 +2,29 @@ extends RefCounted
 ## Your base: where every run starts. No fog, and you can build. The only
 ## enemies come with land you buy (see below).
 ## LAYOUT is the starting map (drawn by Rihards), one character per tile:
-##   .  floor              #  wall (players can take it down)
+##   .  floor              #  wall (a wooden one: players can take it down)
 ##   T  tree (walk into it to chop it down for wood)
+##   R  rock (walk into it for stone)
+##   I  ore (walk into it for steel)
 ##   ~  water              f  campfire
 ##   O  the portal down to depth 1
 ##   @  where you appear
-## Players chop trees, and add and remove walls with the mouse. Only those
-## changes (and the wood) are saved, so LAYOUT can still be edited later
-## without wiping anyone's base.
+## Players chop trees, mine rocks and ore, and build with the mouse (see
+## builds.gd): walls, gates, spikes and barricades, more campfires, soil on
+## water, and moving the portal and the spot where they appear. Only those
+## changes (and their materials) are saved, so LAYOUT can still be edited
+## later without wiping anyone's base.
 ##
 ## The land: LAYOUT is the middle plot of a 3 x 3 grid of plots, each the size
 ## of LAYOUT. The 8 around it are bought with wood at the campfire
 ## (PLOT_PRICES), each next to land you already own. A bought plot gets random
-## trees and water (make_plot), which are saved, and PLOT_ENEMIES enemies.
-## They can follow you anywhere on your land, but each one belongs to the plot
-## it came with, and is back inside it (inner_rect) when the base loads.
-## Cells count from LAYOUT's top-left corner, so the plots to the west and
-## north have negative cells.
+## trees, water, rocks and ore (make_plot), which are saved, and PLOT_ENEMIES
+## enemies. They can follow you anywhere on your land, but each one belongs to
+## the plot it came with, and is back inside it (inner_rect) when the base
+## loads. Cells count from LAYOUT's top-left corner, so the plots to the west
+## and north have negative cells.
+
+const Builds := preload("res://scripts/builds.gd")
 
 const LAYOUT: Array[String] = [
 	"TTTT.....TT.....TTT......TTTTT",
@@ -41,11 +47,14 @@ const LAYOUT: Array[String] = [
 	"TTTT.......TT......TT.....TTTT",
 ]
 ## Things you can't walk through or build over. Their art is art/<name>.png.
-const PROPS := {"T": "tree", "~": "water", "f": "campfire"}
+const PROPS := {"T": "tree", "~": "water", "f": "campfire", "R": "rock", "I": "ore"}
 ## Every itch.io browser game shares one storage, so the name has to be unique.
 const SAVE_PATH := "user://dungeons_to_the_bottom_base.json"
 const WOOD_PER_TREE := 2  # wood you get for chopping down one tree
-const WALL_COST := 1  # wood a wall costs to build; taking a wall down gives it back
+const STONE_PER_ROCK := 2  # stone you get for breaking one rock
+const STEEL_PER_ORE := 2  # steel you get for mining one ore
+## What walking into a tree, rock or ore gives you: [material, how much].
+const YIELDS := {tree = ["wood", WOOD_PER_TREE], rock = ["stone", STONE_PER_ROCK], ore = ["steel", STEEL_PER_ORE]}
 const PLOT := Vector2i(30, 18)  # one plot of land: the size of LAYOUT, one screen
 const HOME := Vector2i.ZERO  # LAYOUT's plot; the ones around it go from (-1, -1) to (1, 1)
 const PLOT_PRICES := [50, 100, 250, 500, 1000, 2500, 5000, 10000]  # wood for the 1st, 2nd, 3rd... plot you buy
@@ -61,6 +70,8 @@ const PLOT_TREES := 0.12  # share of a new plot in clumps of trees, besides the 
 const FOREST := [0.75, 0.45, 0.2, 0.08]  # chance of a tree 0, 1, 2 and 3 tiles in from the edge of your land
 const POND_SIZE := Vector2i(8, 18)  # tiles of water in each of a new plot's 1 or 2 ponds
 const SHORE := 3  # ponds and enemies stay this many tiles from a new plot's sides
+const PLOT_ROCKS := 10  # rocks on a new plot, in clumps of 2 to 4
+const PLOT_ORE := 4  # ore on a new plot, in one vein
 
 
 ## The map character at `cell`: from LAYOUT, or from the rows of the plot
@@ -116,9 +127,10 @@ static func plot_name(p: Vector2i) -> String:
 
 
 ## A new plot's rows (PLOT.y strings of PLOT.x characters, like LAYOUT) for
-## plot `p`: open ground with 1 or 2 ponds, clumps of trees, and forest along
-## the sides that are the edge of your land. Water never cuts any ground off,
-## since trees can be chopped down but water can't.
+## plot `p`: open ground with 1 or 2 ponds, clumps of trees and rocks, a vein
+## of ore, and forest along the sides that are the edge of your land. Water
+## never cuts any ground off, since trees, rocks and ore can be cleared but
+## water can't (without soil).
 static func make_plot(p: Vector2i) -> Array:
 	var grid := []
 	for attempt in 100:
@@ -137,6 +149,12 @@ static func make_plot(p: Vector2i) -> Array:
 			var clump := mini(trees, randi_range(3, 10))
 			_grow(grid, "T", Vector2i(randi_range(0, PLOT.x - 1), randi_range(0, PLOT.y - 1)), clump, 0)
 			trees -= clump
+		var rocks := PLOT_ROCKS
+		while rocks > 0:
+			var clump := mini(rocks, randi_range(2, 4))
+			_grow(grid, "R", _open_spot(grid), clump, 1)
+			rocks -= clump
+		_grow(grid, "I", _open_spot(grid), PLOT_ORE, 1)
 		if _all_connected(grid):
 			break
 	if not _all_connected(grid):
@@ -164,6 +182,17 @@ static func _edge_distance(p: Vector2i, at: Vector2i) -> int:
 	if p.y == 1:
 		d = mini(d, PLOT.y - 1 - at.y)
 	return d
+
+
+## A random tile of open ground, not on the plot's sides: where a clump of
+## rocks or a vein of ore starts, so each one gets at least one.
+static func _open_spot(grid: Array) -> Vector2i:
+	var open := []
+	for y in range(1, PLOT.y - 1):
+		for x in range(1, PLOT.x - 1):
+			if grid[y][x] == ".":
+				open.append(Vector2i(x, y))
+	return open.pick_random() if not open.is_empty() else PLOT / 2
 
 
 ## Puts `count` of `ch` on open ground, wandering from `start`, and staying
@@ -224,30 +253,53 @@ static func plot_spawns(rows: Array, count: int) -> Array:
 	return picked
 
 
-## What the player changed, as saved at `path`: the trees they chopped down
-## ("chopped"), the walls they built ("placed", on open ground or where a tree
-## was), the LAYOUT walls they took down ("removed"), their wood, the plots
-## they bought ("plots": plot -> rows, see make_plot) and the enemies still on
-## them ("enemies": {kind, depth, elite, hp, cell, plot}, where plot is the
-## one it came with). All empty, and 0 wood, when there's no save yet.
-## Anything odd in the file is skipped.
+## What the player changed, as saved at `path`:
+## - chopped: the trees, rocks and ore they cleared
+## - removed: the LAYOUT walls they took down
+## - filled: the water they turned into ground with soil
+## - built: cell -> {kind, tier} for what they built (see builds.gd; tier is
+##   "" for a campfire). Walls from saves made before there were tiers
+##   ("placed") load as wooden walls.
+## - spawn, portal: where they moved the spot they appear on and the portal,
+##   or null if they're where LAYOUT has them
+## - wood, and materials: {stone, steel, obsidian}
+## - plots: the land they bought (plot -> rows, see make_plot)
+## - enemies: the ones still on it, {kind, depth, elite, hp, cell, plot},
+##   where plot is the one it came with
+## All empty, and no materials, when there's no save yet. Anything odd in
+## the file is skipped.
 static func load_changes(path: String) -> Dictionary:
-	var changes := {chopped = [], placed = [], removed = [], wood = 0, plots = {}, enemies = []}
+	var changes := {chopped = [], removed = [], filled = [], built = {}, spawn = null, portal = null,
+		wood = 0, materials = Builds.no_materials(), plots = {}, enemies = []}
 	if not FileAccess.file_exists(path):
 		return changes
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if typeof(data) != TYPE_DICTIONARY:
 		return changes
-	for key in ["chopped", "placed", "removed"]:
-		var cells = data.get(key, [])
-		if typeof(cells) != TYPE_ARRAY:
-			continue
-		for v in cells:
-			if _is_cell(v):
-				changes[key].append(Vector2i(int(v[0]), int(v[1])))
-	var wood = data.get("wood", 0)
-	if typeof(wood) in [TYPE_INT, TYPE_FLOAT]:
-		changes.wood = maxi(0, int(wood))
+	for key in ["chopped", "removed", "filled"]:
+		changes[key] = _cells(data.get(key))
+	for c in _cells(data.get("placed")):
+		changes.built[c] = {kind = "wall", tier = "wood"}
+	var built = data.get("built", [])
+	if typeof(built) == TYPE_ARRAY:
+		for v in built:
+			if typeof(v) != TYPE_DICTIONARY or not _is_cell(v.get("cell")) or typeof(v.get("kind")) != TYPE_STRING:
+				continue
+			var kind: String = v.kind
+			if not Builds.KINDS.has(kind) or not Builds.stands(kind):
+				continue
+			var tier := str(v.get("tier", "")) if Builds.KINDS[kind].tiered else ""
+			if Builds.KINDS[kind].tiered and tier not in Builds.TIERS:
+				continue
+			changes.built[Vector2i(int(v.cell[0]), int(v.cell[1]))] = {kind = kind, tier = tier}
+	for key in ["spawn", "portal"]:
+		if _is_cell(data.get(key)):
+			changes[key] = Vector2i(int(data[key][0]), int(data[key][1]))
+	changes.wood = _count(data.get("wood"))
+	var materials = data.get("materials")
+	if typeof(materials) == TYPE_DICTIONARY:
+		for m in Builds.MATERIALS:
+			changes.materials[m] = _count(materials.get(m))
 	var plots = data.get("plots", {})
 	if typeof(plots) == TYPE_DICTIONARY:
 		for key in plots:
@@ -266,6 +318,21 @@ static func load_changes(path: String) -> Dictionary:
 			changes.enemies.append({kind = v.kind, depth = maxi(1, int(v.depth)), elite = v.get("elite") == true,
 				hp = maxi(1, int(v.hp)), cell = cell, plot = came_from})
 	return changes
+
+
+## The cells in `v` (saved as [x, y] pairs), skipping anything that isn't one.
+static func _cells(v) -> Array:
+	var cells := []
+	if typeof(v) == TYPE_ARRAY:
+		for c in v:
+			if _is_cell(c):
+				cells.append(Vector2i(int(c[0]), int(c[1])))
+	return cells
+
+
+## A saved amount: a whole number, 0 or more.
+static func _count(v) -> int:
+	return maxi(0, int(v)) if typeof(v) in [TYPE_INT, TYPE_FLOAT] else 0
 
 
 static func _is_cell(v) -> bool:
@@ -288,50 +355,70 @@ static func _is_plot(rows) -> bool:
 		if typeof(row) != TYPE_STRING or row.length() != PLOT.x:
 			return false
 		for ch in row:
-			if ch not in [".", "T", "~"]:
+			if ch not in [".", "T", "~", "R", "I"]:
 				return false
 	return true
 
 
-## Saves how the base differs from LAYOUT and the bought plots' rows (see
-## load_changes), with the wood, the plots and `enemies` (already in the
-## saved form). `props` holds the trees, water and campfire still standing.
-## Returns false if the file can't be written.
-static func save_changes(path: String, land: Dictionary, floor_cells: Dictionary, props: Dictionary, wood: int, enemies := []) -> bool:
+## Saves how `base` differs from LAYOUT and the bought plots' rows (see
+## load_changes). `base` has the land, floor_cells, props (the trees, rocks,
+## ore, water and campfires still standing), built, spawn and portal (cells),
+## wood, materials, and enemies (already in the saved form). Returns false if
+## the file can't be written.
+static func save_changes(path: String, base: Dictionary) -> bool:
+	var land: Dictionary = base.land
 	var chopped := []
-	var placed := []
 	var removed := []
+	var filled := []
 	for p in owned(land):
 		var r := plot_rect(p)
 		for y in range(r.position.y, r.end.y):
 			for x in range(r.position.x, r.end.x):
 				var c := Vector2i(x, y)
 				var ch := tile(c, land)
-				if ch == "T" and not props.has(c):
+				if ch in ["T", "R", "I"] and not base.props.has(c):
 					chopped.append([x, y])
-				if ch in [".", "T"] and not floor_cells.has(c) and not props.has(c):
-					placed.append([x, y])
-				elif ch == "#" and floor_cells.has(c):
+				elif ch == "~" and not base.props.has(c):
+					filled.append([x, y])
+				elif ch == "#" and base.floor_cells.has(c):
 					removed.append([x, y])
+	var built := []
+	for c in base.built:
+		built.append({cell = [c.x, c.y], kind = base.built[c].kind, tier = base.built[c].tier})
 	var plots := {}
 	for p in land:
 		plots["%d,%d" % [p.x, p.y]] = land[p]
-	return _write(path, {chopped = chopped, placed = placed, removed = removed, wood = wood, plots = plots, enemies = enemies})
+	var data := {chopped = chopped, removed = removed, filled = filled, built = built, wood = base.wood,
+		materials = base.materials, plots = plots, enemies = base.enemies}
+	if base.spawn != layout_cell("@"):
+		data.spawn = [base.spawn.x, base.spawn.y]
+	if base.portal != layout_cell("O"):
+		data.portal = [base.portal.x, base.portal.y]
+	return _write(path, data)
 
 
-## Puts the saved base back to LAYOUT with no wood and no land around it, as
-## on your first run. Writes an empty save rather than deleting the file: the
-## browser build keeps a file once it's written, but can miss a delete. False
-## if it can't be written.
+## Where `ch` is in LAYOUT: "@" for the spot you appear on, "O" for the portal.
+static func layout_cell(ch: String) -> Vector2i:
+	for y in LAYOUT.size():
+		var x := LAYOUT[y].find(ch)
+		if x >= 0:
+			return Vector2i(x, y)
+	return Vector2i.ZERO
+
+
+## Puts the saved base back to LAYOUT with no wood, no other materials and no
+## land around it, as on your first run. Writes an empty save rather than
+## deleting the file: the browser build keeps a file once it's written, but
+## can miss a delete. False if it can't be written.
 static func reset_save(path: String) -> bool:
-	return _write(path, {chopped = [], placed = [], removed = [], wood = 0, plots = {}, enemies = []})
+	return _write(path, {chopped = [], removed = [], filled = [], built = [], wood = 0, materials = Builds.no_materials(), plots = {}, enemies = []})
 
 
 static func _write(path: String, data: Dictionary) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return false
-	data.version = 2
+	data.version = 3
 	f.store_string(JSON.stringify(data))
 	f.close()
 	return true

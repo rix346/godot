@@ -9,9 +9,12 @@ extends SceneTree
 # enemies, camera and minimap), the wishing well with each of its wishes,
 # the light hook up to your base and back, changing keys, Options on the
 # title screen (its keys and the base reset), the campfire (your stats in
-# Stories, and burning cards for wood) and buying the land around your base
-# (its trees, water and enemies), and prints FAIL for anything that's broken.
+# Stories, and burning cards for wood), buying the land around your base
+# (its trees, rocks, ore, water and enemies) and building (every kind and
+# material on the build bar, and the materials enemies drop and you carry
+# home), and prints FAIL for anything that's broken.
 const Base := preload("res://scripts/base.gd")
+const Builds := preload("res://scripts/builds.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
 const OptionsUI := preload("res://scripts/options_ui.gd")
 const Player := preload("res://scripts/player.gd")
@@ -99,6 +102,7 @@ func _initialize():
 	check_card_removal()
 	check_campfire_rules(main)
 	check_land_rules(main)
+	check_building_rules(main)
 
 	main.depth = 3
 	main._new_floor()
@@ -203,7 +207,7 @@ func check_base_rules(main) -> void:
 	player.place(start)
 	var wall: Vector2i = first["#"]
 	check(main._build_at(spot) and not main.floor_cells.has(spot) and main.astar.is_point_solid(spot), "a click builds a wall")
-	check(main.wood == Base.WOOD_PER_TREE - Base.WALL_COST, "a wall costs %d wood" % Base.WALL_COST)
+	check(main.wood == Base.WOOD_PER_TREE - Builds.cost("wall") and main.built[spot] == {kind = "wall", tier = "wood"}, "a wooden wall costs %d wood" % Builds.cost("wall"))
 	check(main._build_at(wall) and main.floor_cells.has(wall) and not main.astar.is_point_solid(wall), "a click takes a wall down")
 	check(main.wood == Base.WOOD_PER_TREE, "taking a wall down gives the wood back")
 	check(main._build_at(tree) and not main.floor_cells.has(tree), "a wall can go where a tree was")
@@ -226,7 +230,7 @@ func check_base_rules(main) -> void:
 	main._build_at(spot)
 	main._build_at(wall)
 	var saved: Dictionary = Base.load_changes(main.base_save_path)
-	check(saved.placed.is_empty() and saved.removed.is_empty(), "undoing the walls saves no wall changes")
+	check(saved.built.is_empty() and saved.removed.is_empty(), "undoing the walls saves no wall changes")
 	check(saved.chopped == [tree] and saved.wood == Base.WOOD_PER_TREE, "the chopped tree and its wood stay saved")
 
 	# A save from before trees could be chopped still loads, with no wood.
@@ -234,7 +238,7 @@ func check_base_rules(main) -> void:
 	f.store_string(JSON.stringify({version = 1, placed = [[spot.x, spot.y]], removed = []}))
 	f.close()
 	main._new_floor()
-	check(not main.floor_cells.has(spot) and main.wood == 0 and main.base_props.has(tree), "an older base save still loads")
+	check(not main.floor_cells.has(spot) and main.built.get(spot) == {kind = "wall", tier = "wood"} and main.wood == 0 and main.base_props.has(tree), "an older base save still loads, its walls as wooden walls")
 	DirAccess.remove_absolute(main.base_save_path)
 
 	# Walking into the portal starts the run on depth 1, turn 1.
@@ -626,7 +630,12 @@ func check_big_floor_rules(main) -> void:
 		check(not main._minimap.visible, "no minimap on depth %d" % d)
 		player.place(Vector2i(main.W - 2, main.H - 2))
 		main._aim_camera(true)
-		check(main.get_global_transform_with_canvas().origin == Vector2.ZERO, "the camera doesn't move on depth %d" % d)
+		var shift: Vector2 = main.get_global_transform_with_canvas().origin
+		if d == 0:  # in your base it moves up a little, so the build bar doesn't hide the bottom row
+			var bottom_row: float = shift.y + main.H * main.TILE
+			check(shift.x == 0 and shift.y >= -main.BuildBar.HEIGHT and bottom_row <= main._map_bottom(), "the camera only moves up a little in your base, to show the bottom row above the build bar (%s)" % shift)
+		else:
+			check(shift == Vector2.ZERO, "the camera doesn't move on depth %d" % d)
 
 	main.depth = 2
 	main._new_floor()
@@ -998,6 +1007,7 @@ func check_hook_rules(main) -> void:
 	var stacks: Dictionary = player.card_stacks.duplicate()
 	var skills: Array = player.skills.map(func(s): return s.id)
 	var turn_before: int = main.turn
+	main.carried = {"stone": 2, "obsidian": 1}  # picked up on the way
 	hook = main.hook
 	player.place(hook + Vector2i.LEFT)
 	press(main, KEY_RIGHT)
@@ -1013,8 +1023,11 @@ func check_hook_rules(main) -> void:
 	check(player.hp >= max_hp / 2 and player.hp <= max_hp / 2 + 1, "the hook doesn't heal you (%d of %d)" % [player.hp, max_hp])
 	check(player.poison_turns == 0, "poison is gone at home")
 	check(main.turn == turn_before + 1, "grabbing the hook uses your step (turn %d)" % main.turn)
+	check(main.materials == {stone = 2, steel = 0, obsidian = 1} and main.carried.is_empty(), "the materials you carried are in your base now (%s)" % main.materials)
+	check(Base.load_changes(main.base_save_path).materials == main.materials, "and they're saved with it")
+	check(main.log_lines[0] == "The light hook pulls you up to your base with 2 stone and 1 obsidian. Your run waits for you.", "the log says what you brought home (%s)" % main.log_lines[0])
 	main._refresh_hud()
-	check(main._hud.text.begins_with("Your base   Wood %d   Portal to depth 6" % main.wood), "the bar says where the portal goes")
+	check(main._hud.text.begins_with("Your base   Wood %d   Stone 2   Obsidian 1   Portal to depth 6" % main.wood), "the bar shows your materials and says where the portal goes")
 	check(main.log_lines.back() == "Walk into the portal to go back down to depth 6.", "the log says how to get back (%s)" % main.log_lines.back())
 
 	# The portal takes you back down to the next depth, and the run goes on.
@@ -1192,7 +1205,8 @@ func check_options_rules() -> void:
 	var open_rows := []
 	for y in Base.PLOT.y:
 		open_rows.append(".".repeat(Base.PLOT.x))
-	f.store_string(JSON.stringify({version = 2, chopped = [[0, 0]], placed = [[5, 4]], removed = [[4, 2]], wood = 7,
+	f.store_string(JSON.stringify({version = 3, chopped = [[0, 0]], removed = [[4, 2]], filled = [[4, 12]], wood = 7,
+		built = [{cell = [5, 4], kind = "wall", tier = "steel"}], materials = {stone = 3, steel = 2, obsidian = 1}, spawn = [8, 5], portal = [20, 10],
 		plots = {"0,-1": open_rows}, enemies = [{kind = "Rat", depth = 1, elite = false, hp = 4, cell = [5, -5]}]}))
 	f.close()
 	check(Base.load_changes(path).plots.size() == 1 and Base.load_changes(path).enemies.size() == 1, "a base with land loads")
@@ -1214,7 +1228,8 @@ func check_options_rules() -> void:
 	options._process(5.1)
 	options._yes.pressed.emit()
 	var base: Dictionary = Base.load_changes(path)
-	check(FileAccess.file_exists(path) and base.wood == 0 and base.chopped.is_empty() and base.placed.is_empty() and base.removed.is_empty(), "the base is back to the start (%s)" % [base])
+	check(FileAccess.file_exists(path) and base.wood == 0 and base.chopped.is_empty() and base.built.is_empty() and base.removed.is_empty() and base.filled.is_empty(), "the base is back to the start (%s)" % [base])
+	check(base.materials == {stone = 0, steel = 0, obsidian = 0} and base.spawn == null and base.portal == null, "with no materials, and the portal and the spot you appear on where they started")
 	check(base.plots.is_empty() and base.enemies.is_empty(), "and the land you bought is gone")
 	check(not options._confirm.visible and options._status.text == "Your base is back to the start.", "Options says the base was reset")
 	options._unhandled_input(esc)
@@ -1469,8 +1484,9 @@ func check_land_rules(main) -> void:
 				if ch == "~" and (x < Base.SHORE or y < Base.SHORE or x >= Base.PLOT.x - Base.SHORE or y >= Base.PLOT.y - Base.SHORE):
 					shore_dry = false
 		var shape_ok: bool = rows.size() == Base.PLOT.y and rows.all(func(r): return r.length() == Base.PLOT.x)
-		check(shape_ok and count.keys().all(func(ch): return ch in [".", "T", "~"]), "a new plot is %s tiles of ground, trees and water (%s)" % [Base.PLOT, count])
+		check(shape_ok and count.keys().all(func(ch): return ch in [".", "T", "~", "R", "I"]), "a new plot is %s tiles of ground, trees, water, rocks and ore (%s)" % [Base.PLOT, count])
 		check(count.get("T", 0) >= 60 and count.get("~", 0) >= 4 and shore_dry, "a new plot has trees, and ponds away from its sides (%s)" % [count])
+		check(count.get("R", 0) >= 3 and count.get("R", 0) <= Base.PLOT_ROCKS and count.get("I", 0) >= 1 and count.get("I", 0) <= Base.PLOT_ORE, "and rocks and ore (%s)" % [count])
 		var grid := rows.map(func(r): return Array(r.split("")))
 		check(Base._all_connected(grid), "no water cuts off any ground on the %s plot" % Base.PLOT_NAMES[p])
 		var edge_row: String = rows[0] if p.y == -1 else rows[Base.PLOT.y - 1] if p.y == 1 else ""
@@ -1528,7 +1544,7 @@ func check_land_rules(main) -> void:
 	ui._buy_button.pressed.emit()
 	check(main.wood == 22 and main.land.has(north) and main.turn == turn_before, "the land to the north costs 50 wood, and no turn passes")
 	check(main.map_rect() == Rect2i(0, -main.H, main.W, main.H * 2) and main.astar.region == main.map_rect(), "the base's map grows north (%s)" % main.map_rect())
-	check(main._camera.limit_top == -main.H * main.TILE and main._camera.limit_bottom == main.H * main.TILE + main.HUD_H, "the camera can go north now")
+	check(main._camera.limit_top == -main.H * main.TILE and main._camera.limit_bottom == main.H * main.TILE + main.HUD_H + main.BuildBar.HEIGHT, "the camera can go north now")
 	check(main._minimap.visible and main._minimap.size == Vector2(main.W, main.H * 2) * main.BASE_MINIMAP_TILE and main._land_tex != null, "a base bigger than the screen gets a minimap")
 	check(main.visible_cells.size() == main.W * main.H * 2 and main.visible_cells.has(Vector2i(3, -3)), "the new land is lit")
 	var on_north: Array = main.enemies.filter(func(e): return Base.plot_of(e.grid_pos) == north)
@@ -1623,7 +1639,7 @@ func check_land_rules(main) -> void:
 	var spot := stand + (stand - tree)
 	if not main.floor_cells.has(spot) or Base.plot_of(spot) != north:
 		spot = tree
-	check(main._build_at(spot) and Base.load_changes(main.base_save_path).placed.has(spot), "a wall built on the new land is saved")
+	check(main._build_at(spot) and Base.load_changes(main.base_save_path).built.has(spot), "a wall built on the new land is saved")
 	main._build_at(spot)
 	var rat := Enemy.new()
 	rat.setup(Enemy.KINDS[0], 1)
@@ -1706,3 +1722,321 @@ func check_land_rules(main) -> void:
 	DirAccess.remove_absolute(main.base_save_path)
 	main._new_floor()
 	check(main.land.is_empty() and main.enemies.is_empty(), "back to a base with no land")
+
+
+## A depth 1 Goblin at `cell`, as if it came with your base's own land, so it
+## isn't saved with the base.
+func add_goblin(main, cell: Vector2i):
+	var goblin := Enemy.new()
+	goblin.setup(Enemy.KINDS[2], 1)
+	main._add_enemy(goblin, cell)
+	return goblin
+
+
+## Building in your base: the build bar, what each thing does and costs,
+## soil, moving the portal and where you appear, rocks and ore, materials
+## from the dungeon (carried until a light hook takes them home, lost if you
+## die), and saving it all.
+func check_building_rules(main) -> void:
+	var player = main.player
+	var bar = main._build_bar
+	DirAccess.remove_absolute(main.base_save_path)
+	main.state = main.State.PLAYER_TURN
+	main.depth = 0
+	main.return_depth = 0
+	main.carried.clear()
+	player.pending_levels = 0
+	var xp_to_next: int = player.xp_to_next
+	player.xp_to_next = 1000000  # no level-up screens in the way
+	player.revives = 0
+	player.shield_turns = 0
+	player.poison_turns = 0
+	player.equip({})
+	player.hp = player.max_hp
+	main._new_floor()
+	var start := Base.layout_cell("@")
+	var portal := Base.layout_cell("O")
+	var row := 10  # open ground from x = 1 to 29 in LAYOUT
+	check(Base.LAYOUT[row].substr(1) == ".".repeat(main.W - 1), "row %d of LAYOUT is open ground, for these checks" % row)
+	check(main.spawn_point == start and player.grid_pos == start and main.stairs == portal, "you appear on the @ in LAYOUT, and the portal is on its O")
+	check(bar.visible and bar.kind == "wall" and bar.tier == "wood", "your base has the build bar, with wooden walls picked")
+	check(bar._kind_buttons.keys() == Builds.KINDS.keys() and bar._tier_buttons.keys() == Builds.TIERS, "it has every buildable and the 4 materials")
+	check(bar._kind_buttons.values().all(func(b): return b.focus_mode == Control.FOCUS_NONE), "its buttons don't take the arrow keys")
+	check(main._map_bottom() == 720 - main.HUD_H - main.BuildBar.HEIGHT and main._camera.limit_bottom == main.H * main.TILE + main.HUD_H + main.BuildBar.HEIGHT, "the camera can show the bottom row above the build bar")
+	check(main.materials == {stone = 0, steel = 0, obsidian = 0}, "a new base has no materials")
+	main._build_hover = start
+	main._off_map()
+	check(main._build_hover == main.NOWHERE, "no build outline while the mouse is on the bars")
+	check(Builds.list({stone = 1, steel = 2, obsidian = 3}) == "1 stone, 2 steel and 3 obsidian" and Builds.verb("wall", "obsidian") == "build an obsidian wall", "materials and things to build are named right")
+
+	# Picking on the bar: what it is and what it costs goes in the log.
+	bar._kind_buttons.campfire.pressed.emit()
+	check(bar.kind == "campfire" and bar._kind_buttons.campfire.button_pressed and not bar._kind_buttons.wall.button_pressed, "a click on the bar picks what to build")
+	check(main.log_lines.back() == "Campfire (10 wood): another campfire to sit by.", "the log says what it is and what it costs (%s)" % main.log_lines.back())
+	check(bar._tier_buttons.values().all(func(b): return b.disabled), "a campfire is always made of wood")
+	bar.pick_tier("stone")
+	check(bar.tier == "wood", "so no material can be picked for it")
+	bar._kind_buttons.gate.pressed.emit()
+	bar._tier_buttons.steel.pressed.emit()
+	check(bar.kind == "gate" and bar.tier == "steel" and bar._tier_buttons.steel.button_pressed and not bar._tier_buttons.steel.disabled, "then a steel gate")
+	check(main.log_lines.back() == "Steel gate (2 steel): you walk through it, enemies can't.", "the log says what that is (%s)" % main.log_lines.back())
+	check(Builds.describe("spikes", "obsidian") == "Obsidian spikes (2 obsidian): hurt enemies that step on them (12 damage). You can walk on them.", "spikes say how much they hurt")
+	main.wood = 12
+	main.materials = {stone = 3, steel = 0, obsidian = 1}
+	main._refresh_hud()
+	check(bar._tier_buttons.wood.text == "Wood 12" and bar._tier_buttons.stone.text == "Stone 3" and bar._tier_buttons.steel.text == "Steel 0", "the bar shows how much of each material you have")
+	check(main._hud.text.begins_with("Your base   Wood 12   Stone 3   Obsidian 1   HP"), "and so does the bottom bar (%s)" % main._hud.text.get_slice("\n", 0))
+
+	# Things cost their material, and give all of it back when taken down.
+	# No turn passes.
+	var turn_before: int = main.turn
+	bar.pick_kind("wall")
+	bar.pick_tier("stone")
+	var a := Vector2i(12, row)
+	var b := Vector2i(13, row)
+	check(main._build_at(a) and main.built[a] == {kind = "wall", tier = "stone"} and not main.floor_cells.has(a) and main.astar.is_point_solid(a), "a click builds a stone wall")
+	check(main.materials.stone == 2 and main.wood == 12, "for 1 stone")
+	bar.pick_tier("steel")
+	check(not main._can_afford() and not main._build_at(b) and main.floor_cells.has(b) and not main.built.has(b), "no steel, no steel wall")
+	check(main.log_lines.back() == "You need 1 steel to build a steel wall. You have 0.", "the log says what's missing (%s)" % main.log_lines.back())
+	bar.pick_tier("obsidian")
+	check(main._build_at(b) and main.built[b].tier == "obsidian" and main.materials.obsidian == 0, "an obsidian wall takes your last obsidian")
+	check(main._build_action(a) == "remove" and main._build_at(a) and main.floor_cells.has(a) and not main.built.has(a) and main.materials.stone == 3, "a click on a wall takes it down and gives its stone back, whatever is picked")
+	check(main._take_down_at(b) and main.materials.obsidian == 1 and main.floor_cells.has(b) and not main.astar.is_point_solid(b), "so does a right click")
+	check(not main._take_down_at(b) and not main.built.has(b), "a right click never builds")
+	check(main.turn == turn_before, "building doesn't use a turn")
+	main.coins[b] = 1
+	main.loot[a] = {stone = 1}
+	check(main._build_action(b) == "" and main._build_action(a) == "", "nothing goes on coins or materials lying on the ground")
+	main.coins.clear()
+	main.loot.clear()
+
+	# Walls stop arrows. Barricades stop walking, but arrows fly over them.
+	main.wood = 100
+	main.materials = {stone = 10, steel = 10, obsidian = 10}
+	player.place(Vector2i(3, row))
+	var goblin = add_goblin(main, Vector2i(8, row))
+	var mid := Vector2i(5, row)
+	bar.pick_kind("barricade")
+	bar.pick_tier("stone")
+	check(main._build_at(mid) and not main.floor_cells.has(mid) and main.astar.is_point_solid(mid), "a stone barricade blocks walking")
+	check(main._line_of_sight(player.grid_pos, goblin.grid_pos) and main._clear_line(goblin.grid_pos, player.grid_pos), "but arrows fly over it, both ways")
+	player.equip(card("bow"))
+	check(main._can_shoot(goblin), "so your bow can shoot over it")
+	main._build_at(mid)
+	bar.pick_kind("wall")
+	main._build_at(mid)
+	check(main.built[mid] == {kind = "wall", tier = "stone"} and not main._line_of_sight(player.grid_pos, goblin.grid_pos) and not main._clear_line(goblin.grid_pos, player.grid_pos) and not main._can_shoot(goblin), "a wall stops arrows")
+	player.equip({})
+	clear_enemies(main)
+	main._build_at(mid)
+	bar.pick_kind("barricade")
+	main._build_at(mid)
+	player.place(Vector2i(4, row))
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == Vector2i(4, row), "you can't walk through a barricade")
+	main._build_at(mid)
+
+	# Gates: you walk through them, enemies can't.
+	bar.pick_kind("gate")
+	bar.pick_tier("wood")
+	var gate := mid
+	var wood_before: int = main.wood
+	check(main._build_at(gate) and main.floor_cells.has(gate) and main.astar.is_point_solid(gate) and main.wood == wood_before - 2, "a wooden gate costs 2 wood, and enemies can't walk through it")
+	check(not main._free_spots(Rect2i(gate, Vector2i.ONE)).has(gate), "no enemy is put on a gate")
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == gate, "you walk into your gate")
+	var guard = add_goblin(main, Vector2i(9, row))
+	for i in 8:
+		if main._dist(guard.grid_pos, gate) == 1:
+			break
+		press(main, KEY_SPACE)
+	check(guard.grid_pos != gate and main._dist(guard.grid_pos, gate) == 1, "an enemy can't come into the gate, but comes right up to it (%s)" % guard.grid_pos)
+	press(main, KEY_SPACE)
+	check(main.log_lines.any(func(l): return l.begins_with("Goblin hit You")), "and hits you there (%s)" % [main.log_lines])
+	clear_enemies(main)
+
+	# Spikes hurt enemies that step on them, but not you.
+	bar.pick_kind("spikes")
+	var spikes := Vector2i(17, row)
+	check(main._build_at(spikes) and main.floor_cells.has(spikes) and not main.astar.is_point_solid(spikes) and main.wood == wood_before - 4, "wooden spikes cost 2 wood, and can be walked on")
+	player.place(Vector2i(14, row))
+	var walker = add_goblin(main, Vector2i(19, row))
+	press(main, KEY_SPACE)
+	press(main, KEY_SPACE)
+	check(walker.grid_pos == spikes and walker.hp == walker.max_hp - Builds.SPIKE_DAMAGE.wood, "an enemy stepping on wooden spikes takes %d damage (%d of %d HP)" % [Builds.SPIKE_DAMAGE.wood, walker.hp, walker.max_hp])
+	check(main.log_lines.has("Goblin steps on the wooden spikes for 2."), "the log says so (%s)" % [main.log_lines])
+	bar.pick_tier("obsidian")
+	var sharp := Vector2i(16, row)
+	main._build_at(sharp)
+	press(main, KEY_SPACE)
+	check(not main.enemies.has(walker) and main.log_lines.has("Goblin steps on the obsidian spikes for 12."), "obsidian spikes kill it (%s)" % [main.log_lines])
+	var hp_before: int = player.hp
+	press(main, KEY_RIGHT)
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == sharp and player.hp >= hp_before, "you walk over your spikes unhurt")
+
+	# A campfire you build works like the first one, and comes down again.
+	bar.pick_kind("campfire")
+	var fire := Vector2i(20, row)
+	wood_before = main.wood
+	check(main._build_at(fire) and main.base_props.get(fire) == "campfire" and not main.floor_cells.has(fire) and main.wood == wood_before - 10, "a campfire costs 10 wood")
+	player.place(fire + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	check(main.state == main.State.CAMPFIRE and main._campfire_ui.visible, "walking into it sits you by it")
+	main._campfire_ui._close()
+	check(main.state == main.State.PLAYER_TURN and main._build_at(fire) and not main.base_props.has(fire) and main.floor_cells.has(fire) and main.wood == wood_before, "taking it down gives the wood back")
+	var first_fire := Vector2i(Base.LAYOUT[11].find("f"), 11)
+	check(main.base_props.get(first_fire) == "campfire" and main._build_action(first_fire) == "" and not main._build_at(first_fire), "the first campfire stays")
+
+	# Soil turns water into ground, and back again.
+	bar.pick_kind("soil")
+	var pond := Vector2i(Base.LAYOUT[12].find("~"), 12)
+	wood_before = main.wood
+	check(main._build_action(fire) == "", "soil only goes on water")
+	check(main._build_at(pond) and main.floor_cells.has(pond) and not main.base_props.has(pond) and not main.astar.is_point_solid(pond) and main.wood == wood_before - 2, "soil turns water into ground for 2 wood")
+	check(main._build_action(pond) == "remove", "with Soil picked, a click on it turns it back into water")
+	bar.pick_kind("wall")
+	check(main._build_action(pond) == "build", "it's ground, so a wall can go on it")
+	bar.pick_kind("soil")
+	main._build_at(pond)
+	check(main.base_props.get(pond) == "water" and not main.floor_cells.has(pond) and main.wood == wood_before, "back to water, with the wood back")
+	main._build_at(pond)
+
+	# Moving the spot you appear on, and the portal.
+	bar.pick_kind("spawn")
+	var spot := Vector2i(22, row)
+	wood_before = main.wood
+	check(main._build_action(portal) == "" and main._build_action(start) == "" and main._build_action(pond + Vector2i.RIGHT) == "", "not onto the portal, where it is already, or water")
+	check(main._build_at(spot) and main.spawn_point == spot and main.wood == wood_before - 10, "moving where you appear costs 10 wood")
+	check(main.log_lines.back() == "You'll appear here when you come home.", "the log says so")
+	bar.pick_kind("portal")
+	var gateway := Vector2i(26, row)
+	check(main._build_action(spot) == "", "the portal can't go where you appear")
+	check(main._build_at(gateway) and main.stairs == gateway and main.wood == wood_before - 20 and main.log_lines.back() == "The portal moves here.", "moving the portal costs 10 wood")
+	bar.pick_kind("wall")
+	check(main._build_action(spot) == "" and main._build_action(gateway) == "", "nothing can be built on the new spots")
+	check(main._build_action(start) == "build" and main._build_action(portal) == "build", "the old ones are open ground now")
+
+	# All of it is saved, and loads back.
+	var saved: Dictionary = Base.load_changes(main.base_save_path)
+	check(saved.spawn == spot and saved.portal == gateway and saved.filled == [pond], "the new spots and the soil are saved (%s, %s, %s)" % [saved.spawn, saved.portal, saved.filled])
+	check(saved.built == main.built and saved.materials == main.materials and saved.wood == main.wood, "and what you built, and your materials (%s)" % [saved.built])
+	var built_before: Dictionary = main.built.duplicate(true)
+	main._new_floor()
+	check(player.grid_pos == spot and main.stairs == gateway and main.floor_cells.has(pond) and not main.base_props.has(pond), "back home you appear on the new spot, with the portal and the soil where you left them")
+	check(main.built == built_before and main.astar.is_point_solid(gate) and main.floor_cells.has(gate) and main.floor_cells.has(spikes), "and what you built (%s)" % [main.built])
+	player.place(gateway + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	check(main.depth == 1 and not bar.visible, "the moved portal leads down, and the build bar stays home")
+
+	# The dungeon: deeper floors drop better materials, and bosses always drop obsidian.
+	var found := {1: {}, 5: {}, 10: {}}
+	for d in found:
+		for i in 2000:
+			var drop: Dictionary = Builds.roll_drop(d)
+			for m in drop:
+				found[d][m] = found[d].get(m, 0) + drop[m]
+	check(found[1].size() == 1 and found[1].get("stone", 0) > 400 and found[1].get("stone", 0) < 600, "on depth 1 a quarter of the enemies drop stone (%s of 2000)" % [found[1]])
+	check(found[5].has("steel") and not found[5].has("obsidian") and found[5].stone > found[5].steel, "steel from depth 5 (%s)" % [found[5]])
+	check(found[10].has("obsidian") and found[10].steel > found[10].obsidian, "obsidian from depth 10 (%s)" % [found[10]])
+	clear_enemies(main)
+	var cow := Cow.new()
+	cow.setup_boss(5)
+	var lair: Vector2i = main.floor_cells.keys().filter(func(c): return c != player.grid_pos)[0]
+	main._add_enemy(cow, lair)
+	cow.take_damage(cow.hp)
+	check(main.loot.get(lair) == {obsidian = Builds.BOSS_OBSIDIAN}, "a boss drops %d obsidian (%s)" % [Builds.BOSS_OBSIDIAN, main.loot.get(lair)])
+	main.loot.clear()
+
+	# What you pick up in the dungeon you carry: it's lost if you die.
+	var here: Vector2i = player.grid_pos
+	var dir := Vector2i.ZERO
+	for d in main.DIRS:
+		if dir == Vector2i.ZERO and main.floor_cells.has(here + d) and here + d != main.stairs:
+			dir = d
+	var home_materials: Dictionary = Base.load_changes(main.base_save_path).materials
+	main.loot[here + dir] = {stone = 2, steel = 1}
+	main._carry_hint = false
+	press(main, ARROW_KEYS[dir])
+	check(main.carried == {stone = 2, steel = 1} and main.loot.is_empty(), "you pick up materials by walking over them (%s)" % [main.carried])
+	check(main.log_lines.back() == "You pick up 2 stone and 1 steel. Take a light hook home to keep it: if you die first, it's lost.", "the log says to take them home (%s)" % main.log_lines.back())
+	check(main._hud.text.get_slice("\n", 0).ends_with("Carrying 2 stone and 1 steel"), "the bar says what you carry (%s)" % main._hud.text.get_slice("\n", 0))
+	player.revives = 1
+	player.take_damage(player.hp)
+	check(main.state == main.State.PLAYER_TURN and main.carried == {stone = 2, steel = 1}, "Phoenix Heart keeps what you carry")
+	player.take_damage(player.hp)
+	check(main.state == main.State.DEAD and main.carried.is_empty() and main.log_lines.has("You lost the 2 stone and 1 steel you were carrying."), "dying loses what you carry (%s)" % [main.log_lines])
+	check(Base.load_changes(main.base_save_path).materials == home_materials, "it never reached your base")
+	main.state = main.State.PLAYER_TURN
+	player.hp = player.max_hp
+
+	# At home, what you pick up goes straight into your base.
+	main.depth = 0
+	main._new_floor()
+	var obsidian: int = main.materials.obsidian
+	main.loot[spot + Vector2i.LEFT] = {obsidian = 2}
+	press(main, KEY_LEFT)
+	check(main.materials.obsidian == obsidian + 2 and main.carried.is_empty() and Base.load_changes(main.base_save_path).materials.obsidian == obsidian + 2, "at home, what you pick up is yours right away")
+
+	# Break Wall smashes what you built, and what it was made of is lost.
+	if player.find_skill("break_wall").is_empty():
+		player.skills.clear()
+		main._gain_card(card("break_wall"))
+	bar.pick_kind("barricade")
+	bar.pick_tier("steel")
+	main.materials.steel = 1
+	var target := Vector2i(10, row)
+	main._build_at(target)
+	player.place(target + Vector2i.LEFT)
+	main.breaking = true
+	check(main._can_break(target) and main._aim_break_wall(KEY_RIGHT) and main.floor_cells.has(target) and not main.built.has(target) and main.materials.steel == 0, "Break Wall smashes a steel barricade, and the steel is lost")
+	check(not Base.load_changes(main.base_save_path).built.has(target), "and it's saved that way")
+
+	# Rocks and ore on your land: walk into them for stone and steel. An enemy
+	# saved right where you appear goes back onto its land, out of your way.
+	var rows := open_plot()
+	rows[5] = "R....I" + ".".repeat(Base.PLOT.x - 6)
+	var east := Vector2i(1, 0)
+	var corner := Base.plot_rect(east).position
+	var f := FileAccess.open(main.base_save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({version = 3, plots = {"1,0": rows}, spawn = [corner.x + 7, 9],
+		enemies = [{kind = "Rat", depth = 1, hp = 3, cell = [corner.x + 8, 9], plot = [1, 0]}]}))
+	f.close()
+	main._new_floor()
+	check(player.grid_pos == Vector2i(corner.x + 7, 9), "you appear where you moved the spot to, on the land to the east")
+	check(main.enemies.size() == 1 and Base.inner_rect(east).has_point(main.enemies[0].grid_pos) and main._dist(main.enemies[0].grid_pos, player.grid_pos) > main.aggro_range(),
+		"an enemy that was right there is back on its land, too far off to notice you (%s)" % [main.enemies.map(func(e): return e.grid_pos)])
+	clear_enemies(main)
+	var rock := corner + Vector2i(0, 5)
+	var ore := corner + Vector2i(5, 5)
+	check(main.base_props.get(rock) == "rock" and main.base_props.get(ore) == "ore" and main.astar.is_point_solid(rock), "rocks and ore stand in your way")
+	player.place(rock + Vector2i.DOWN)
+	press(main, KEY_UP)
+	check(not main.base_props.has(rock) and main.floor_cells.has(rock) and main.materials.stone == Base.STONE_PER_ROCK and main.log_lines.back() == "You break the rock. +2 stone.", "walking into a rock breaks it for 2 stone (%s)" % main.log_lines.back())
+	player.place(ore + Vector2i.DOWN)
+	press(main, KEY_UP)
+	check(not main.base_props.has(ore) and main.materials.steel == Base.STEEL_PER_ORE and main.log_lines.back() == "You mine the ore. +2 steel.", "walking into ore mines it for 2 steel (%s)" % main.log_lines.back())
+	check(Base.load_changes(main.base_save_path).chopped == [rock, ore], "both are saved as gone")
+	main._new_floor()
+	check(main.floor_cells.has(rock) and main.floor_cells.has(ore) and main.materials == {stone = 2, steel = 2, obsidian = 0}, "and stay gone")
+
+	# Odd things in the save are skipped.
+	f = FileAccess.open(main.base_save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({version = 3, spawn = [Base.LAYOUT[12].find("~"), 12], portal = "here", materials = {stone = -4, steel = "lots", obsidian = 2.0},
+		built = [{cell = [12, row], kind = "wall", tier = "gold"}, {cell = [13, row], kind = "tower", tier = "wood"}, {cell = [14, row], kind = "spawn"},
+			{cell = [15, row], kind = "gate", tier = "steel"}, {cell = [pond.x, pond.y], kind = "wall", tier = "stone"}, {cell = [start.x, start.y], kind = "wall", tier = "wood"},
+			{cell = [-5, 5], kind = "wall", tier = "wood"}, "wall", {cell = [16, row], kind = "campfire", tier = "obsidian"}]}))
+	f.close()
+	main._new_floor()
+	check(main.built == {Vector2i(15, row): {kind = "gate", tier = "steel"}, Vector2i(16, row): {kind = "campfire", tier = ""}}, "only the steel gate and the campfire load: no gold walls, towers, walls on water, where you appear or off your land (%s)" % [main.built])
+	check(main.spawn_point == start and player.grid_pos == start and main.stairs == portal and main.floor_cells.has(start), "a spot you appear on in the water doesn't count (%s)" % main.spawn_point)
+	check(main.materials == {stone = 0, steel = 0, obsidian = 2}, "odd amounts of materials are skipped (%s)" % [main.materials])
+
+	DirAccess.remove_absolute(main.base_save_path)
+	main._new_floor()
+	check(main.built.is_empty() and main.materials == {stone = 0, steel = 0, obsidian = 0} and main.spawn_point == start, "back to a new base")
+	bar.pick_kind("wall")
+	bar.pick_tier("wood")
+	player.xp_to_next = xp_to_next
+	main.wood = 0

@@ -92,7 +92,7 @@ func _build_confirm() -> void:
 	var box := _column(Scroll.inside(panel), 12)
 	_confirm.add_child(box)
 	box.add_child(Scroll.label("Reset your base?", 28))
-	box.add_child(_wrapped("Your walls, chopped trees, wood and the land you bought will be gone for good, and your base goes back to how it was on your first run.", 17, Scroll.INK))
+	box.add_child(_wrapped("Everything you built, the trees, rocks and ore you cleared, your wood, stone, steel and obsidian, and the land you bought will be gone for good, and your base goes back to how it was on your first run.", 17, Scroll.INK))
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 40)

@@ -4,7 +4,8 @@ extends Node2D
 ## Turn order: the player acts (move, bump-attack, wait, or skill), then every
 ## enemy acts once in list order. Level-ups are resolved after the round.
 ## Depth 0 is your base (see base.gd): every run starts there, and a light
-## hook can take you back up to it in the middle of a run.
+## hook can take you back up to it in the middle of a run. You build there
+## with the build bar (see builds.gd).
 
 const Base := preload("res://scripts/base.gd")
 const Unit := preload("res://scripts/unit.gd")
@@ -20,11 +21,13 @@ const WellUI := preload("res://scripts/well_ui.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
 const Stats := preload("res://scripts/stats.gd")
 const CampfireUI := preload("res://scripts/campfire_ui.gd")
+const Builds := preload("res://scripts/builds.gd")
+const BuildBar := preload("res://scripts/build_bar.gd")
 
 const W := 30  # the screen is W x H tiles, and so are most floors
 const H := 18
 const TILE := Unit.TILE
-const HUD_H := 720 - H * TILE  # the bar at the bottom of the screen
+const HUD_H := 720 - H * TILE  # the bar at the bottom of the screen (in your base the build bar sits on top of it)
 const MAX_ROOMS := 9  # on a W x H floor; big floors get more
 const EXTRA_CORRIDORS := 2  # extra links between random rooms, so maps have loops
 const MAX_ENEMIES := 20  # 3 + 2 per depth reaches this on depth 9; deeper floors get tougher, not fuller
@@ -53,6 +56,7 @@ const HOOK_FIRST_DEPTH := 2
 const COIN_SIZE := 16  # coins on the ground are drawn at half a tile
 const GOLD := Color(1.0, 0.84, 0.3)  # coins, the shop sign, and the Break Wall and building outlines
 const WOOD_COLOR := Color(0.85, 0.62, 0.36)  # the "+2 wood" you see when a tree comes down
+const DIRT := Color(0.42, 0.3, 0.18)  # bits flying when you fill water with soil
 ## "No tile": where the stairs, shopkeeper, well and light hook are before
 ## they show up. Not (-1, -1), which is a real tile in your base once you
 ## own the land to the north-west.
@@ -61,7 +65,7 @@ const NOWHERE := Vector2i(-100000, -100000)
 const LAND_COLORS := {
 	floor = Color(0.3, 0.46, 0.26), wall = Color(0.45, 0.34, 0.23), tree = Color(0.11, 0.32, 0.14),
 	water = Color(0.17, 0.4, 0.75), campfire = Color(1, 0.55, 0.15), portal = Color(0.65, 0.45, 1),
-	enemy = Color(1, 0.3, 0.25),
+	enemy = Color(1, 0.3, 0.25), rock = Color(0.56, 0.56, 0.58), ore = Color(0.33, 0.36, 0.43),
 }
 
 enum State { PLAYER_TURN, LEVEL_UP, DEAD, SHOP, PICKER, WELL, CAMPFIRE }
@@ -82,6 +86,7 @@ var _reticle: Line2D
 var seen_cells := {}  # explored on this floor; drawn dimmed when not visible
 var stairs := NOWHERE
 var coins := {}  # Vector2i -> coins lying on that tile
+var loot := {}  # Vector2i -> the materials lying on that tile, {material: count}
 var shop := NOWHERE  # the shopkeeper's tile, NOWHERE if this floor has none
 var shop_stock: Array = []  # [{card, sold}] for sale on this floor
 var floors_without_shop := 0
@@ -94,9 +99,13 @@ var hook_chance := HOOK_CHANCE  # the tests set 0 or 1 to choose
 var return_depth := 0  # in the base during a run: the depth the portal takes you back to (0 when a new run starts)
 var breaking := false  # Break Wall is waiting for a direction
 var last_step := Vector2i.ZERO  # your move this turn (zero if you didn't move); the Cow aims its charge with it
-var base_props := {}  # in the base: Vector2i -> "tree", "water" or "campfire"
+var base_props := {}  # in the base: Vector2i -> "tree", "rock", "ore", "water" or "campfire"
 var base_save_path := Base.SAVE_PATH  # where the base is saved (the tests use their own file)
-var wood := 0  # from chopping trees in the base; walls cost it. Saved with the base.
+var wood := 0  # from chopping trees in the base and burning cards; building costs it. Saved with the base.
+var materials := Builds.no_materials()  # stone, steel and obsidian in your base, for building. Saved with it.
+var carried := {}  # materials picked up in the dungeon this run: yours once a light hook takes you home, lost if you die first
+var built := {}  # in the base: Vector2i -> {kind, tier} for what you built there (see builds.gd)
+var spawn_point := NOWHERE  # in the base: where you appear
 var land := {}  # in the base: the plots you bought -> their rows (see base.gd)
 var stats := {}  # your stats over every run, for Stories at the campfire (see stats.gd)
 var run_kills := 0  # enemies killed this run
@@ -132,6 +141,11 @@ var _minimap: Control  # top-right corner, on big floors only
 var _prop_tex := {}  # "tree" -> art/tree.png and so on, null where there's no file yet
 var _build_hover := NOWHERE  # in the base: the tile under the mouse
 var _land_tex: ImageTexture  # the minimap's picture of your land, one pixel per tile
+var _build_bar: BuildBar  # in the base: what a click builds
+var _loot_tex := {}  # "stone" -> art/stone.png and so on, null where there's no file yet
+var _built_tex := {}  # "wall_stone" -> art/wall_stone.png and so on, loaded the first time one is drawn
+var _spawn_tex: Texture2D
+var _carry_hint := false  # said that materials only come home with a light hook
 
 
 func _ready() -> void:
@@ -142,8 +156,11 @@ func _ready() -> void:
 	_shop_tex = _load_art("shopkeeper")
 	_well_tex = _load_art("well")
 	_hook_tex = _load_art("light_hook")
+	_spawn_tex = _load_art("spawn_point")
 	for prop in Base.PROPS.values():
 		_prop_tex[prop] = _load_art(prop)
+	for m in Builds.MATERIALS:
+		_loot_tex[m] = _load_art(m)
 	_build_hud()
 	_overlay = Node2D.new()
 	_overlay.z_index = 4
@@ -162,7 +179,7 @@ func _ready() -> void:
 	_new_floor()
 	_log(Keybinds.hint())
 	if in_base():
-		_log("This is your base. Walk into trees to chop wood. Click to build a wall (%d wood) or take one down." % Base.WALL_COST)
+		_log("This is your base. Walk into trees for wood. Pick something on the build bar at the bottom, then click the map to build it.")
 		_log("Walk into the campfire to sit by it, and into the portal to go down to depth 1.")
 	_refresh_hud()
 
@@ -184,6 +201,9 @@ func _new_floor() -> void:
 	enemies.clear()
 	stairs = NOWHERE
 	coins.clear()
+	loot.clear()
+	built.clear()
+	_build_hover = NOWHERE
 	shop = NOWHERE
 	shop_stock = []
 	well = NOWHERE
@@ -222,6 +242,7 @@ func _new_floor() -> void:
 			_spawn_enemies(mini(3 + depth * 2, MAX_ENEMIES) * (BIG_FLOOR_ENEMIES if big else 1))
 			for i in _madness_bosses():
 				_spawn_boss()
+	_build_bar.visible = in_base()
 	_fit_view()
 	_aim_camera(true)
 	_refresh_land_map()
@@ -240,7 +261,7 @@ func _fit_view() -> void:
 	_camera.limit_left = area.position.x * TILE
 	_camera.limit_top = area.position.y * TILE
 	_camera.limit_right = area.end.x * TILE
-	_camera.limit_bottom = area.end.y * TILE + HUD_H  # so the bottom row isn't hidden under the bar
+	_camera.limit_bottom = area.end.y * TILE + _bottom_bars()  # so the bottom row isn't hidden under the bars
 	_minimap.visible = map_w > W or map_h > H
 	_minimap.size = Vector2(area.size) * _minimap_tile()
 	_minimap.position = Vector2(W * TILE - _minimap.size.x - 10, 10)
@@ -249,6 +270,17 @@ func _fit_view() -> void:
 
 func _minimap_tile() -> int:
 	return BASE_MINIMAP_TILE if in_base() else MINIMAP_TILE
+
+
+## How much the bars cover of the bottom of the screen: the HUD, and in
+## your base the build bar on top of it.
+func _bottom_bars() -> int:
+	return HUD_H + (BuildBar.HEIGHT if in_base() else 0)
+
+
+## The top of the bars, on the screen: the map shows above it.
+func _map_bottom() -> int:
+	return 720 - _bottom_bars()
 
 
 func is_boss_floor() -> bool:
@@ -276,18 +308,21 @@ func _process(_delta: float) -> void:
 
 
 ## Points the camera at you, a little below you so you're in the middle of
-## the map above the bar. It glides after you, and on a new floor it jumps
-## (`snap`). It stops at the map's edges, so on a W x H floor it never moves.
+## the map above the bars. It glides after you, and on a new floor it jumps
+## (`snap`). It stops at the map's edges, so on a W x H floor it never moves
+## (in your base it can move a little, so the build bar doesn't hide the
+## bottom row).
 func _aim_camera(snap := false) -> void:
-	_camera.position = Vector2(player.grid_pos * TILE) + Vector2(TILE / 2, TILE / 2 + HUD_H / 2)
+	_camera.position = Vector2(player.grid_pos * TILE) + Vector2(TILE / 2, TILE / 2 + _bottom_bars() / 2)
 	if snap:
 		_camera.reset_smoothing()
 		_camera.force_update_scroll()
 
 
-## The base: Base.LAYOUT and the land you bought around it, plus the trees
-## you've chopped down and the walls you've built or taken down there, your
-## wood, and the enemies still on your land.
+## The base: Base.LAYOUT and the land you bought around it, plus the trees,
+## rocks and ore you've cleared, the water you've filled with soil, the
+## walls you've taken down and everything you've built there, your wood and
+## materials, and the enemies still on your land.
 ## The portal is this floor's stairs, so stepping on it takes you to depth 1.
 func _build_base() -> void:
 	floor_cells.clear()
@@ -298,21 +333,38 @@ func _build_base() -> void:
 	for p in Base.owned(land):
 		_lay_plot(p)
 	for c in changes.chopped:
-		if Base.tile(c, land) == "T":
+		if Base.tile(c, land) in ["T", "R", "I"]:
 			base_props.erase(c)
 			floor_cells[c] = true
-	for c in changes.placed:  # after chopping: a wall can stand where a tree was
-		if Base.tile(c, land) in [".", "T"] and not base_props.has(c):
-			floor_cells.erase(c)
+	for c in changes.filled:
+		if Base.tile(c, land) == "~":
+			base_props.erase(c)
+			floor_cells[c] = true
 	for c in changes.removed:
 		if Base.tile(c, land) == "#":
 			floor_cells[c] = true
+	for c in changes.built:  # last: a wall can stand where a tree or one of LAYOUT's walls was
+		if Base.tile(c, land) != "" and not base_props.has(c):
+			_place(c, changes.built[c].kind, changes.built[c].tier)
 	wood = changes.wood
+	materials = changes.materials
+	spawn_point = Base.layout_cell("@")  # unless you moved them, and it's still bare ground there
+	if changes.spawn != null and _bare(changes.spawn):
+		spawn_point = changes.spawn
+	stairs = Base.layout_cell("O")
+	if changes.portal != null and _bare(changes.portal) and changes.portal != spawn_point:
+		stairs = changes.portal
+	for c in [spawn_point, stairs]:
+		if built.has(c):  # only if LAYOUT was changed under something built: nothing stands there
+			built.erase(c)
+			base_props.erase(c)
+			floor_cells[c] = true
+	player.place(spawn_point)
 	_build_astar()
 	_light_land()
 	var wandered := []
 	for saved in changes.enemies:
-		if Base.inner_rect(saved.plot).has_point(saved.cell):
+		if _can_stay(saved.plot, saved.cell):
 			_restore_enemy(saved)
 		else:
 			wandered.append(saved)
@@ -330,8 +382,8 @@ func _fit_land() -> void:
 	map_h = area.size.y
 
 
-## Puts plot `p` on the map: its floor, walls, trees, water, the campfire,
-## the portal and the spot where you appear.
+## Puts plot `p` on the map: its floor, walls, trees, rocks, ore, water and
+## the campfire. (_build_base puts the portal and you on it.)
 func _lay_plot(p: Vector2i) -> void:
 	var area := Base.plot_rect(p)
 	for y in range(area.position.y, area.end.y):
@@ -342,10 +394,6 @@ func _lay_plot(p: Vector2i) -> void:
 				base_props[c] = Base.PROPS[ch]
 			elif ch != "#":
 				floor_cells[c] = true
-			if ch == "@":
-				player.place(c)
-			elif ch == "O":
-				stairs = c
 
 
 ## No fog at home: all the land you own is lit.
@@ -360,8 +408,8 @@ func _light_land() -> void:
 
 
 ## An enemy on your land from the base save, as hurt as it was. It's where
-## it was if that's inside the plot it came with (Base.inner_rect); one that
-## wandered off, chasing you, has gone back in, so none wait where you
+## it was if it can stay there (_can_stay); one that wandered off, chasing
+## you, has gone back into the plot it came with, so none wait where you
 ## appear. Skipped if its plot isn't land you own.
 func _restore_enemy(saved: Dictionary) -> void:
 	var kind := Enemy.kind_named(saved.kind)
@@ -369,11 +417,12 @@ func _restore_enemy(saved: Dictionary) -> void:
 	if kind.is_empty() or p == Base.HOME or not land.has(p):
 		return
 	var cell: Vector2i = saved.cell
-	if not Base.inner_rect(p).has_point(cell) or not floor_cells.has(cell) or _enemy_at(cell) != null:
+	if not _can_stay(p, cell) or not floor_cells.has(cell) or astar.is_point_solid(cell) or _enemy_at(cell) != null:
 		var spots := _free_spots(Base.inner_rect(p))
 		if spots.is_empty():
 			return
-		cell = spots.pick_random()
+		var far := spots.filter(func(c): return _dist(c, spawn_point) > aggro_range())
+		cell = (far if not far.is_empty() else spots).pick_random()
 	var e := Enemy.new()
 	e.setup(kind, saved.depth)
 	if saved.elite:
@@ -383,7 +432,15 @@ func _restore_enemy(saved: Dictionary) -> void:
 	_add_enemy(e, cell)
 
 
-## Open ground in `area` with nobody standing on it.
+## True if an enemy that came with plot `p` can be at `cell` when the base
+## loads: inside its land (Base.inner_rect), and too far from where you
+## appear to notice you.
+func _can_stay(p: Vector2i, cell: Vector2i) -> bool:
+	return Base.inner_rect(p).has_point(cell) and _dist(cell, spawn_point) > aggro_range()
+
+
+## Open ground in `area` that enemies can stand on (not a gate), with nobody
+## standing on it.
 func _free_spots(area: Rect2i) -> Array:
 	var taken := {player.grid_pos: true}
 	for e in enemies:
@@ -392,7 +449,7 @@ func _free_spots(area: Rect2i) -> Array:
 	for y in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
 			var c := Vector2i(x, y)
-			if floor_cells.has(c) and not taken.has(c):
+			if floor_cells.has(c) and not _blocks_enemies(c) and not taken.has(c):
 				spots.append(c)
 	return spots
 
@@ -445,7 +502,7 @@ func _carve_cave() -> void:
 	_build_astar()
 
 
-## Pathfinding grid for enemies: walls are solid.
+## Pathfinding grid for enemies: walls are solid, and so are gates.
 func _build_astar() -> void:
 	var area := map_rect()
 	astar.region = area
@@ -454,7 +511,19 @@ func _build_astar() -> void:
 	astar.update()
 	for x in range(area.position.x, area.end.x):
 		for y in range(area.position.y, area.end.y):
-			astar.set_point_solid(Vector2i(x, y), not floor_cells.has(Vector2i(x, y)))
+			astar.set_point_solid(Vector2i(x, y), _blocks_enemies(Vector2i(x, y)))
+
+
+## True where enemies can't walk: anything that isn't floor, and gates you
+## built (you can walk through those).
+func _blocks_enemies(c: Vector2i) -> bool:
+	return not floor_cells.has(c) or (built.has(c) and built[c].kind == "gate")
+
+
+## True where you can see and shoot through: floor (gates and spikes too),
+## and barricades, which arrows fly over.
+func _see_through(c: Vector2i) -> bool:
+	return floor_cells.has(c) or (built.has(c) and built[c].kind == "barricade")
 
 
 func _carve_corridor(a: Vector2i, b: Vector2i) -> void:
@@ -495,14 +564,14 @@ func _update_fov() -> void:
 	_minimap.queue_redraw()
 
 
-## True if nothing but floor lies strictly between a and b (walls at b are
-## themselves visible).
+## True if nothing but floor (or a barricade, see _see_through) lies
+## strictly between a and b (walls at b are themselves visible).
 func _line_of_sight(a: Vector2i, b: Vector2i) -> bool:
 	var d := b - a
 	var n := maxi(absi(d.x), absi(d.y))
 	for i in range(1, n):
 		var t := float(i) / n
-		if not floor_cells.has(Vector2i(roundi(a.x + d.x * t), roundi(a.y + d.y * t))):
+		if not _see_through(Vector2i(roundi(a.x + d.x * t), roundi(a.y + d.y * t))):
 			return false
 	return true
 
@@ -592,7 +661,9 @@ func _draw() -> void:
 				var c := Vector2i(x, y)
 				if not seen_cells.has(c):
 					continue
-				var is_floor := floor_cells.has(c) or base_props.has(c)  # trees and the campfire stand on the ground
+				# Trees, the campfire and what you built stand on the ground,
+				# except wooden walls, which are the base's walls.
+				var is_floor := floor_cells.has(c) or base_props.has(c) or (built.has(c) and not _is_wooden_wall(c))
 				if is_floor == walls:
 					continue
 				var tex := _floor_tex if is_floor else _wall_tex
@@ -608,7 +679,11 @@ func _draw() -> void:
 	for c in base_props:
 		if area.has_point(c) and seen_cells.has(c):
 			_draw_prop(base_props[c], c)
+	for c in built:
+		if area.has_point(c):
+			_draw_built(c)
 	if in_base():
+		_draw_spawn()
 		_draw_land_for_sale(area)
 	if well != NOWHERE and seen_cells.has(well):
 		_draw_well()
@@ -642,6 +717,9 @@ func _draw() -> void:
 					draw_texture_rect(_coin_tex, r, false)
 				else:
 					draw_circle(r.get_center(), COIN_SIZE / 2.0, GOLD)
+	for c in loot:
+		if seen_cells.has(c):
+			_draw_loot(c)
 	# Explored but out of sight: dimmed.
 	for x in range(area.position.x, area.end.x):
 		for y in range(area.position.y, area.end.y):
@@ -716,8 +794,8 @@ func _draw_land_for_sale(area: Rect2i) -> void:
 			draw_string(ThemeDB.fallback_font, left + Vector2(0, 18), "%d wood, at the campfire" % price, HORIZONTAL_ALIGNMENT_CENTER, quarter.size.x * TILE, 14, ink)
 
 
-## Trees, water and the campfire in the base: their art if it exists, else
-## simple shapes on the grass.
+## Trees, rocks, ore, water and campfires in the base: their art if it
+## exists, else simple shapes on the grass.
 func _draw_prop(prop: String, c: Vector2i) -> void:
 	var tex: Texture2D = _prop_tex.get(prop)
 	if tex:
@@ -737,18 +815,107 @@ func _draw_prop(prop: String, c: Vector2i) -> void:
 			draw_line(mid + Vector2(-10, 5), mid + Vector2(10, 10), Color(0.4, 0.26, 0.14), 4)
 			draw_circle(mid + Vector2(0, -1), 8, Color(1, 0.5, 0.12))
 			draw_circle(mid + Vector2(0, 1), 4, Color(1, 0.86, 0.32))
+		"rock", "ore":
+			var col: Color = LAND_COLORS[prop]
+			draw_circle(mid + Vector2(0, 3), 12, col.darkened(0.35))  # its shadow side
+			draw_circle(mid + Vector2(-1, 1), 11, col)
+			draw_circle(mid + Vector2(-4, -3), 4, col.lightened(0.25))
+			if prop == "ore":  # veins of steel in it
+				for at in [Vector2(3, -4), Vector2(-5, 4), Vector2(5, 5)]:
+					draw_rect(Rect2(mid + at - Vector2(2, 2), Vector2(4, 4)), Builds.COLORS.steel)
+
+
+## True for a wooden wall you built: it looks like the base's own walls.
+func _is_wooden_wall(c: Vector2i) -> bool:
+	return built[c].kind == "wall" and built[c].tier == "wood"
+
+
+## Something you built, on the ground: art/<kind>_<tier>.png if it exists
+## (wall_stone.png, gate_wood.png...), else simple shapes in its material's
+## colour. Wooden walls are drawn like the base's walls, and campfires you
+## built like the first one.
+func _draw_built(c: Vector2i) -> void:
+	var b: Dictionary = built[c]
+	if b.kind == "campfire" or _is_wooden_wall(c):
+		return
+	var art_name := "%s_%s" % [b.kind, b.tier]
+	if not _built_tex.has(art_name):
+		_built_tex[art_name] = _load_art(art_name)
+	var at := Vector2(c * TILE)
+	if _built_tex[art_name]:
+		draw_texture_rect(_built_tex[art_name], Rect2(at, Vector2(TILE, TILE)), false)
+		return
+	var col: Color = Builds.COLORS[b.tier]
+	var dark := col.darkened(0.5)
+	match b.kind:
+		"wall":  # bricks
+			draw_rect(Rect2(at, Vector2(TILE - 1, TILE - 1)), col)
+			for y in [10, 21]:
+				draw_line(at + Vector2(0, y), at + Vector2(TILE - 1, y), dark, 2)
+			for joint in [[16, 0, 10], [8, 10, 21], [24, 10, 21], [16, 21, 31]]:
+				draw_line(at + Vector2(joint[0], joint[1]), at + Vector2(joint[0], joint[2]), dark, 2)
+		"gate":  # posts with bars between them
+			for x in [3, TILE - 8]:
+				draw_rect(Rect2(at + Vector2(x, 2), Vector2(5, TILE - 4)), col)
+				draw_rect(Rect2(at + Vector2(x, 2), Vector2(5, TILE - 4)), dark, false, 1)
+			for x in [12, 16, 20]:
+				draw_line(at + Vector2(x, 5), at + Vector2(x, TILE - 5), col, 2)
+			for y in [9, TILE - 9]:
+				draw_line(at + Vector2(5, y), at + Vector2(TILE - 5, y), col, 2)
+		"spikes":  # four spikes sticking up
+			for base in [Vector2(9, 15), Vector2(23, 15), Vector2(9, 29), Vector2(23, 29)]:
+				var spike := PackedVector2Array([at + base + Vector2(-6, 0), at + base + Vector2(0, -12), at + base + Vector2(6, 0)])
+				draw_colored_polygon(spike, col)
+				draw_polyline(spike, dark, 1)
+		"barricade":  # crossed planks on a beam
+			draw_line(at + Vector2(4, 5), at + Vector2(TILE - 4, TILE - 5), dark, 7)
+			draw_line(at + Vector2(TILE - 4, 5), at + Vector2(4, TILE - 5), dark, 7)
+			draw_line(at + Vector2(4, 5), at + Vector2(TILE - 4, TILE - 5), col, 5)
+			draw_line(at + Vector2(TILE - 4, 5), at + Vector2(4, TILE - 5), col, 5)
+			draw_line(at + Vector2(1, TILE / 2), at + Vector2(TILE - 1, TILE / 2), dark, 4)
+
+
+## Where you appear in your base: art/spawn_point.png if it exists, else a
+## faint ring on the ground.
+func _draw_spawn() -> void:
+	var rect := Rect2(Vector2(spawn_point * TILE), Vector2(TILE, TILE))
+	if _spawn_tex:
+		draw_texture_rect(_spawn_tex, rect, false)
+	else:
+		draw_arc(rect.get_center(), 12, 0, TAU, 32, Color(1, 1, 0.85, 0.45), 2)
+
+
+## Materials lying on the ground: art/<material>.png at half a tile if it
+## exists, else a small gem in its colour. Each material on the tile shows,
+## side by side along its bottom.
+func _draw_loot(c: Vector2i) -> void:
+	var i := 0
+	for m in Builds.MATERIALS:
+		if loot[c].get(m, 0) == 0:
+			continue
+		var r := Rect2(Vector2(c * TILE) + Vector2(1 + i * 10, TILE - COIN_SIZE - 1), Vector2(COIN_SIZE, COIN_SIZE))
+		if _loot_tex[m]:
+			draw_texture_rect(_loot_tex[m], r, false)
+		else:
+			var mid := r.get_center()
+			var gem := PackedVector2Array([mid + Vector2(0, -7), mid + Vector2(6, 0), mid + Vector2(0, 7), mid + Vector2(-6, 0)])
+			draw_colored_polygon(gem, Builds.COLORS[m])
+			gem.append(gem[0])
+			draw_polyline(gem, Color(0, 0, 0, 0.7), 1)
+		i += 1
 
 
 ## Frames around the boss attack tiles, drawn over the units, so you can see
 ## when you're standing in one. In the base, the tile a click would build on
-## or clear, in red when you don't have the wood for a wall there.
+## or take down, in red when you don't have the materials to build there.
 func _draw_overlay() -> void:
 	for e in enemies:
 		for c in e.danger:
 			if seen_cells.has(c):
 				_overlay.draw_rect(Rect2(Vector2(c * TILE) + Vector2(1, 1), Vector2(TILE - 2, TILE - 2)), Color(e.danger_color, 0.9), false, 2)
-	if _can_build(_build_hover):
-		var short := floor_cells.has(_build_hover) and wood < Base.WALL_COST
+	var action := _build_action(_build_hover)
+	if action != "":
+		var short := action == "build" and not _can_afford()
 		_overlay.draw_rect(Rect2(Vector2(_build_hover * TILE) + Vector2(1, 1), Vector2(TILE - 2, TILE - 2)), Color(0.9, 0.3, 0.25) if short else GOLD, false, 2)
 
 
@@ -808,6 +975,8 @@ func _land_color(c: Vector2i) -> Color:
 		return LAND_COLORS.portal
 	if base_props.has(c):
 		return LAND_COLORS[base_props[c]]
+	if built.has(c) and not _is_wooden_wall(c):
+		return Builds.COLORS[built[c].tier]
 	return LAND_COLORS.floor if floor_cells.has(c) else LAND_COLORS.wall
 
 
@@ -831,8 +1000,9 @@ func _load_art(art_name: String) -> Texture2D:
 # --- Input & turn loop -------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouse and event.position.y >= H * TILE:
-		return  # the bar at the bottom covers the map there
+	if event is InputEventMouse and event.position.y >= _map_bottom():
+		_off_map()
+		return  # the bars at the bottom cover the map there
 	if event is InputEventMouseMotion and in_base():
 		var cell := _mouse_cell()
 		if cell != _build_hover:
@@ -844,6 +1014,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_build_at(_mouse_cell())
 		else:
 			_aim_at(_mouse_cell())
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		if in_base():
+			_take_down_at(_mouse_cell())
 		return
 	if not (event is InputEventKey and event.pressed):
 		return
@@ -882,8 +1056,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_end_player_turn()
 
 
-## Move, or attack if an enemy is in the way, or chop down a tree in the base.
-## Returns false if nothing happened.
+## Move, or attack if an enemy is in the way, or chop down a tree (or break
+## a rock, or mine ore) in the base. Returns false if nothing happened.
 func _player_step(dir: Vector2i) -> bool:
 	var target := player.grid_pos + dir
 	if target == shop:
@@ -899,8 +1073,8 @@ func _player_step(dir: Vector2i) -> bool:
 	if enemy:
 		_player_attack(enemy, dir)
 		return true
-	if base_props.get(target, "") == "tree":
-		_chop(target, dir)
+	if Base.YIELDS.has(base_props.get(target, "")):
+		_gather(target, dir)
 		return true
 	if not floor_cells.has(target):
 		return false
@@ -912,6 +1086,7 @@ func _player_step(dir: Vector2i) -> bool:
 	player.move_to(target)
 	last_step = dir
 	_pick_up_coins(target)
+	_pick_up_loot(target)
 	if target == stairs:
 		_descend()
 	elif target == hook:
@@ -1088,11 +1263,24 @@ func aggro_range() -> int:
 	return Enemy.AGGRO_RANGE * (1 + _wish("loud_steps"))
 
 
-## One step along the shortest path to `target`, unless someone is in the way.
+## One step along the shortest path to `target`, unless someone is in the
+## way. If it can't get there (you're standing in one of your gates, say),
+## as close as it can.
 func _step_toward(e, target: Vector2i) -> void:
-	var path := astar.get_id_path(e.grid_pos, target)
+	var path := astar.get_id_path(e.grid_pos, target, true)
 	if path.size() > 1 and not _enemy_at(path[1]) and path[1] != player.grid_pos:
 		e.move_to(path[1])
+		_spikes(e)
+
+
+## An enemy that steps onto spikes you built takes their damage.
+func _spikes(e) -> void:
+	var b = built.get(e.grid_pos)
+	if b == null or b.kind != "spikes":
+		return
+	var dmg: int = Builds.SPIKE_DAMAGE[b.tier]
+	_log("%s steps on the %s for %d." % [e.display_name, Builds.label("spikes", b.tier).to_lower(), dmg])
+	e.take_damage(dmg)
 
 
 func _check_level_up() -> void:
@@ -1152,6 +1340,42 @@ func _pick_up_coins(cell: Vector2i) -> void:
 	queue_redraw()
 
 
+## Enemies sometimes drop stone, steel or obsidian, and bosses always drop
+## obsidian (Builds.roll_drop). It lies on the floor until you walk over it.
+func _drop_loot(e) -> void:
+	var drop := Builds.roll_drop(e.stat_depth, e.has_method("boss_turn"))
+	if drop.is_empty():
+		return
+	var pile: Dictionary = loot.get(e.grid_pos, {})
+	for m in drop:
+		pile[m] = pile.get(m, 0) + drop[m]
+	loot[e.grid_pos] = pile
+	queue_redraw()
+
+
+## Walking onto materials picks them up. At home they go straight into your
+## base. In the dungeon you carry them until a light hook takes you home
+## (see _hook_up), and lose them if you die before that.
+func _pick_up_loot(cell: Vector2i) -> void:
+	var pile: Dictionary = loot.get(cell, {})
+	if pile.is_empty():
+		return
+	loot.erase(cell)
+	for m in pile:
+		if in_base():
+			_add_material(m, pile[m])
+		else:
+			carried[m] = carried.get(m, 0) + pile[m]
+	var first: String = pile.keys()[0]
+	player.popup("+" + Builds.list(pile), Builds.COLORS[first].lightened(0.3))
+	if in_base():
+		_save_base()
+	elif not _carry_hint:
+		_carry_hint = true
+		_log("You pick up %s. Take a light hook home to keep it: if you die first, it's lost." % Builds.list(pile))
+	queue_redraw()
+
+
 ## Coin Magnet pulls in every coin already lying on this floor.
 func _magnet_coins() -> void:
 	for c in coins:
@@ -1185,7 +1409,7 @@ func _fly_coin(cell: Vector2i, delay := 0.0) -> void:
 ## a wishing well and a light hook. On a big floor they could be far off in
 ## the dark, so they're marked on the map and the minimap right away.
 func _floor_cleared() -> void:
-	var cells := floor_cells.keys().filter(func(c): return _dist(c, player.grid_pos) >= 5 and not coins.has(c))
+	var cells := floor_cells.keys().filter(func(c): return _dist(c, player.grid_pos) >= 5 and not coins.has(c) and not loot.has(c))
 	stairs = cells.pick_random() if not cells.is_empty() else player.grid_pos
 	_log("The floor is clear. Stairs (>) appeared!" + (" They're marked on the minimap." if is_big_floor() else ""))
 	_maybe_spawn_shop()
@@ -1220,7 +1444,7 @@ func _maybe_spawn_shop() -> void:
 
 
 func _good_shop_spot(c: Vector2i) -> bool:
-	if c == stairs or coins.has(c) or _dist(c, player.grid_pos) < 2:
+	if c == stairs or coins.has(c) or loot.has(c) or _dist(c, player.grid_pos) < 2:
 		return false
 	for x in range(c.x - 1, c.x + 2):
 		for y in range(c.y - 1, c.y + 2):
@@ -1326,17 +1550,24 @@ func _maybe_spawn_hook() -> void:
 
 
 ## Stepping on the light hook pulls you up to your base in the middle of a
-## run. You keep everything (HP, level, cards, coins and wishes), and the
-## portal takes you back down to the next depth.
+## run. You keep everything (HP, level, cards, coins and wishes), the
+## materials you carry are yours to build with now, and the portal takes you
+## back down to the next depth.
 func _hook_up() -> void:
 	return_depth = depth + 1
 	depth = 0
 	player.poison_turns = 0  # it wears off on the way up
 	player.queue_redraw()
 	_new_floor()
+	var brought := Builds.list(carried)
+	for m in carried:
+		_add_material(m, carried[m])
+	carried.clear()
+	if brought != "":
+		_save_base()
 	last_step = Vector2i.ZERO
 	_save_stats()
-	_log("The light hook pulls you up to your base. Your run waits for you.")
+	_log("The light hook pulls you up to your base%s. Your run waits for you." % (" with " + brought if brought != "" else ""))
 	_log("Walk into the campfire to burn cards for wood, or sit by it for a while.")
 	_log("Walk into the portal to go back down to depth %d." % return_depth)
 
@@ -1399,6 +1630,7 @@ func _aim_break_wall(key: int) -> bool:
 		_log("That wall is too strong to break.")
 	else:
 		floor_cells[cell] = true
+		built.erase(cell)  # in the base: what it was made of is lost
 		astar.set_point_solid(cell, false)
 		player.bump(dir)
 		_rubble(cell)
@@ -1414,8 +1646,9 @@ func _aim_break_wall(key: int) -> bool:
 
 
 ## Every wall can break except the map's outer wall, so you can't leave the
-## map. In the base, any wall on land you own can break, but trees, water and
-## the campfire can't.
+## map. In the base, any wall or barricade on land you own can break (and
+## what it was made of is lost), but trees, rocks, ore, water and campfires
+## can't.
 func _can_break(cell: Vector2i) -> bool:
 	if in_base():
 		return Base.tile(cell, land) != "" and not base_props.has(cell)
@@ -1444,62 +1677,189 @@ func _mouse_cell() -> Vector2i:
 	return Vector2i((get_global_mouse_position() / TILE).floor())
 
 
-## In the base a click builds a wall on open ground for Base.WALL_COST wood,
-## or takes a wall down and gives that wood back. No turn passes. Returns true
+## What a click on `cell` in the base does with what's picked on the build
+## bar (see build_bar.gd and builds.gd):
+## - "remove": takes down what you built there, or one of LAYOUT's walls
+##   (wooden walls), and gives back what it cost. With Soil picked, it also
+##   turns ground you filled back into water.
+## - "build": builds the picked thing on open ground, fills water with soil,
+##   or moves the spot you appear on or the portal there.
+## - "": nothing happens there.
+## Nothing goes where you or an enemy stands (you can move the spot you
+## appear on to your own feet, though), on the portal, on the spot you
+## appear on, or on coins and materials lying on the ground. Trees, rocks,
+## ore and the first campfire stay put.
+func _build_action(cell: Vector2i) -> String:
+	if not in_base() or Base.tile(cell, land) == "":
+		return ""
+	if built.has(cell) or (Base.tile(cell, land) == "#" and not floor_cells.has(cell) and not base_props.has(cell)):
+		return "remove"
+	var kind: String = _build_bar.kind
+	if kind == "soil":
+		if base_props.get(cell, "") == "water":
+			return "build"
+		return "remove" if _filled(cell) and _open_ground(cell) and _nobody_at(cell) else ""
+	if not _open_ground(cell):
+		return ""
+	if kind == "spawn":
+		return "build" if _enemy_at(cell) == null else ""
+	return "build" if _nobody_at(cell) else ""
+
+
+## Ground on land you own with nothing built on it.
+func _bare(c: Vector2i) -> bool:
+	return Base.tile(c, land) != "" and floor_cells.has(c) and not built.has(c)
+
+
+## Bare ground that isn't the portal or the spot you appear on, with no
+## coins or materials lying on it.
+func _open_ground(c: Vector2i) -> bool:
+	return _bare(c) and c != spawn_point and c != stairs and not coins.has(c) and not loot.has(c)
+
+
+func _nobody_at(c: Vector2i) -> bool:
+	return c != player.grid_pos and _enemy_at(c) == null
+
+
+## Water you turned into ground with soil.
+func _filled(c: Vector2i) -> bool:
+	return Base.tile(c, land) == "~" and not base_props.has(c)
+
+
+## True if you have the materials for what's picked on the build bar.
+func _can_afford() -> bool:
+	return _stock(Builds.material(_build_bar.kind, _build_bar.tier)) >= Builds.cost(_build_bar.kind)
+
+
+## How much of a material you have in your base.
+func _stock(m: String) -> int:
+	return wood if m == "wood" else materials.get(m, 0)
+
+
+func _add_material(m: String, n: int) -> void:
+	if m == "wood":
+		wood += n
+	else:
+		materials[m] = materials.get(m, 0) + n
+
+
+## A left click in the base (see _build_action). No turn passes. Returns true
 ## if the map changed.
 func _build_at(cell: Vector2i) -> bool:
-	if state != State.PLAYER_TURN or breaking or not _can_build(cell):
+	if state != State.PLAYER_TURN or breaking:
 		return false
-	if floor_cells.has(cell):
-		if wood < Base.WALL_COST:
-			_log("You need %d wood to build a wall. Walk into a tree to chop it down." % Base.WALL_COST)
+	var action := _build_action(cell)
+	if action == "remove":
+		_take_down(cell)
+	elif action == "build":
+		var kind: String = _build_bar.kind
+		var tier: String = _build_bar.tier
+		var m := Builds.material(kind, tier)
+		if not _can_afford():
+			_log("You need %s to %s. You have %d." % [Builds.amount(m, Builds.cost(kind)), Builds.verb(kind, tier), _stock(m)])
 			_refresh_hud()
 			return false
-		wood -= Base.WALL_COST
-		floor_cells.erase(cell)
+		_add_material(m, -Builds.cost(kind))
+		_build(cell, kind, tier)
 	else:
-		wood += Base.WALL_COST
-		floor_cells[cell] = true
-		_rubble(cell)
-	astar.set_point_solid(cell, not floor_cells.has(cell))
+		return false
+	astar.set_point_solid(cell, _blocks_enemies(cell))
 	_land_changed()
 	_refresh_hud()
 	queue_redraw()
 	return true
 
 
-## Walls go on open ground on land you own, but not where you or an enemy
-## stands, on the portal or on the spot where you appear. Any wall can come
-## down. Trees (until you chop them down), water and the campfire stay put.
-func _can_build(cell: Vector2i) -> bool:
-	if not in_base() or Base.tile(cell, land) in ["", "@", "O"] or base_props.has(cell):
-		return false
-	return cell != player.grid_pos and _enemy_at(cell) == null
+## A right click in the base only ever takes things down.
+func _take_down_at(cell: Vector2i) -> bool:
+	return _build_action(cell) == "remove" and _build_at(cell)
 
 
-## Walking into a tree in the base chops it down: it leaves open ground and
-## gives you Base.WOOD_PER_TREE wood. Uses a turn, like an attack.
-func _chop(cell: Vector2i, dir: Vector2i) -> void:
+## Builds `kind` at `cell`, already paid for: puts it there, fills the
+## water, or moves the spot you appear on or the portal there.
+func _build(cell: Vector2i, kind: String, tier: String) -> void:
+	match kind:
+		"soil":
+			base_props.erase(cell)
+			floor_cells[cell] = true
+			_rubble(cell, DIRT)
+		"spawn":
+			spawn_point = cell
+			_log("You'll appear here when you come home.")
+		"portal":
+			stairs = cell
+			_log("The portal moves here.")
+		_:
+			_place(cell, kind, tier)
+
+
+## Something built standing at `cell`: in your way, unless it's a gate or
+## spikes. A campfire you build is a campfire like the first one, and a
+## wooden wall where LAYOUT has a wall is just that wall back.
+func _place(cell: Vector2i, kind: String, tier: String) -> void:
+	if kind == "wall" and tier == "wood" and Base.tile(cell, land) == "#":
+		floor_cells.erase(cell)
+		return
+	built[cell] = {kind = kind, tier = tier}
+	if kind == "campfire":
+		base_props[cell] = "campfire"
+	if Builds.walkable(kind):
+		floor_cells[cell] = true
+	else:
+		floor_cells.erase(cell)
+
+
+## Takes down what's at `cell` (see _build_action), and gives back what it cost.
+func _take_down(cell: Vector2i) -> void:
+	if built.has(cell):
+		var b: Dictionary = built[cell]
+		_add_material(Builds.material(b.kind, b.tier), Builds.cost(b.kind))
+		built.erase(cell)
+		base_props.erase(cell)  # a campfire you built
+		floor_cells[cell] = true
+		_rubble(cell, Builds.COLORS[Builds.material(b.kind, b.tier)])
+	elif _filled(cell):  # back to water
+		_add_material("wood", Builds.cost("soil"))
+		floor_cells.erase(cell)
+		base_props[cell] = "water"
+	else:  # one of LAYOUT's walls: a wooden wall
+		_add_material("wood", Builds.cost("wall"))
+		floor_cells[cell] = true
+		_rubble(cell)
+
+
+## Walking into a tree, rock or ore in the base clears it, leaving open
+## ground, and gives you its wood, stone or steel (Base.YIELDS). Uses a
+## turn, like an attack.
+func _gather(cell: Vector2i, dir: Vector2i) -> void:
+	var prop: String = base_props[cell]
+	var m: String = Base.YIELDS[prop][0]
+	var n: int = Base.YIELDS[prop][1]
 	base_props.erase(cell)
 	floor_cells[cell] = true
 	astar.set_point_solid(cell, false)
-	wood += Base.WOOD_PER_TREE
-	stats.trees += 1
+	_add_material(m, n)
+	if prop == "tree":
+		stats.trees += 1
 	player.bump(dir)
-	player.popup("+%d wood" % Base.WOOD_PER_TREE, WOOD_COLOR)
-	_rubble(cell, Color(0.5, 0.33, 0.18))
-	_log("You chop down the tree. +%d wood." % Base.WOOD_PER_TREE)
+	player.popup("+" + Builds.amount(m, n), WOOD_COLOR if m == "wood" else Builds.COLORS[m].lightened(0.3))
+	_rubble(cell, Color(0.5, 0.33, 0.18) if m == "wood" else Builds.COLORS[m])
+	var done := {tree = "You chop down the tree.", rock = "You break the rock.", ore = "You mine the ore."}
+	_log("%s +%s." % [done[prop], Builds.amount(m, n)])
 	_land_changed()
 	queue_redraw()
 
 
-## Saves the base: the land, your wood and the enemies on your land.
+## Saves the base: the land, what you built and changed on it, your wood and
+## materials, and the enemies on your land.
 func _save_base() -> void:
-	if not Base.save_changes(base_save_path, land, floor_cells, base_props, wood, _enemy_saves()):
+	var base := {land = land, floor_cells = floor_cells, props = base_props, built = built, spawn = spawn_point,
+		portal = stairs, wood = wood, materials = materials, enemies = _enemy_saves()}
+	if not Base.save_changes(base_save_path, base):
 		_log("Couldn't save your base.")
 
 
-## You changed your land (a tree, a wall): it's saved, and the minimap redrawn.
+## You changed your land (a tree, a wall, ...): it's saved, and the minimap redrawn.
 func _land_changed() -> void:
 	_save_base()
 	_refresh_land_map()
@@ -1739,6 +2099,7 @@ func _on_enemy_died(e) -> void:
 	if player.kill_heal > 0 and player.is_alive():
 		player.heal(player.kill_heal)
 	_drop_coin(e)
+	_drop_loot(e)
 	e.queue_free()
 	if in_base():
 		_save_base()  # enemies on your land don't come back
@@ -1760,6 +2121,9 @@ func _on_player_died(_p) -> void:
 	if player.coins > 0:
 		_log("You lost your %d coin%s." % [player.coins, "s" if player.coins > 1 else ""])
 		player.coins = 0
+	if not carried.is_empty():
+		_log("You lost the %s you were carrying." % Builds.list(carried))
+		carried.clear()
 	var where := "in your base" if in_base() else "on depth %d" % depth
 	_log("You died %s at level %d. Press R to go back to your base, or Esc for the menu." % [where, player.level])
 	stats.last = {depth = depth, level = player.level, kills = run_kills, turns = turn, by = _hurt_by}
@@ -1789,14 +2153,15 @@ func _nearest_enemy(max_range: int, from := NOWHERE, exclude := []):
 	return best
 
 
-## True if a and b share a row or column with only open floor between them.
+## True if a and b share a row or column with only open floor (or a
+## barricade, see _see_through) between them.
 func _clear_line(a: Vector2i, b: Vector2i) -> bool:
 	if a.x != b.x and a.y != b.y:
 		return false
 	var step := (b - a).sign()
 	var c := a + step
 	while c != b:
-		if not floor_cells.has(c) or _enemy_at(c):
+		if not _see_through(c) or _enemy_at(c):
 			return false
 		c += step
 	return true
@@ -1895,6 +2260,14 @@ func _build_hud() -> void:
 	_purse_label.add_theme_font_size_override("font_size", 20)
 	_purse_label.add_theme_color_override("font_color", ink)
 	purse.add_child(_purse_label)
+	# The build bar over the bottom of the map, in your base.
+	_build_bar = BuildBar.new()
+	_build_bar.position = Vector2(0, H * TILE - BuildBar.HEIGHT)
+	_build_bar.size = Vector2(W * TILE, BuildBar.HEIGHT)
+	_build_bar.visible = false
+	_build_bar.picked.connect(_on_build_picked)
+	_build_bar.hovered.connect(_off_map)
+	layer.add_child(_build_bar)
 	# Minimap in the top-right corner of the map, shown on big floors.
 	_minimap = Control.new()
 	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE  # clicks go through to the map
@@ -1927,9 +2300,24 @@ func _build_hud() -> void:
 	add_child(_campfire_ui)
 
 
+## Picked on the build bar: what it is and what it costs, in the log.
+func _on_build_picked(kind: String, tier: String) -> void:
+	_log(Builds.describe(kind, tier))
+	_refresh_hud()
+	_overlay.queue_redraw()
+
+
+## The mouse left the map (onto the bars at the bottom): no build outline.
+func _off_map() -> void:
+	if _build_hover != NOWHERE:
+		_build_hover = NOWHERE
+		_overlay.queue_redraw()
+
+
 func _refresh_hud() -> void:
 	_update_reticle()
 	_purse_label.text = str(player.coins) if _coin_tex else "Coins %d" % player.coins
+	_build_bar.show_stock(wood, materials)
 	var skill_txt := []
 	for i in player.skills.size():
 		var s: Dictionary = player.skills[i]
@@ -1942,7 +2330,11 @@ func _refresh_hud() -> void:
 				passive_txt.append("%s x%d" % [c.name, player.card_stacks[id]])
 	var where := "Depth %d%s   Turn %d" % [depth, " (big floor)" if is_big_floor() else "", turn]
 	if in_base():
-		where = "Your base   Wood %d" % wood + ("   Portal to depth %d" % return_depth if return_depth > 0 else "")
+		where = "Your base   Wood %d" % wood
+		for m in Builds.MATERIALS:
+			if materials[m] > 0:
+				where += "   %s %d" % [m.capitalize(), materials[m]]
+		where += "   Portal to depth %d" % return_depth if return_depth > 0 else ""
 	var wish_txt := []
 	for w in Wishes.POOL:
 		if _wish(w.id) > 0:
@@ -1956,7 +2348,8 @@ func _refresh_hud() -> void:
 		foes = "   " + ("%s %d/%d" % [boss.display_name, boss.hp, boss.max_hp] if boss and enemies.size() == 1 else "Enemies %d" % enemies.size())
 	_hud.text = "%s   HP %d/%d   ATK %d   Lv %d   XP %d/%d%s%s\nWeapon: %s   Skills: %s\nPassives: %s%s\n%s" % [
 		where, player.hp, player.max_hp, player.attack, player.level, player.xp, player.xp_to_next, foes,
-		("   POISONED (%d)" % player.poison_turns if player.poison_turns > 0 else "") + ("   STONE SKIN" if player.shield_turns > 0 else ""),
+		("   POISONED (%d)" % player.poison_turns if player.poison_turns > 0 else "") + ("   STONE SKIN" if player.shield_turns > 0 else "")
+			+ ("   Carrying %s" % Builds.list(carried) if not carried.is_empty() else ""),
 		player.weapon.get("name", "fists"),
 		"  ".join(skill_txt) if skill_txt else "none",
 		", ".join(passive_txt) if passive_txt else "none",
