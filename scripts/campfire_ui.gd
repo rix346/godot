@@ -237,8 +237,8 @@ func _fill_stories() -> void:
 		["Most kills", s.best_kills], ["Most turns", s.best_turns]]))
 	columns.add_child(_stat_column("All runs", [
 		["Runs", s.runs], ["Enemies killed", s.kills], ["Bosses beaten", s.bosses],
-		["Coins found", s.coins], ["Wishes made", s.wishes], ["Trees chopped", s.trees],
-		["Cards burned", s.burned]]))
+		["Raids held off", s.raids], ["Coins found", s.coins], ["Wishes made", s.wishes],
+		["Trees chopped", s.trees], ["Cards burned", s.burned]]))
 	var last := Stats.last_run(_stats)
 	var line := _label("Last run: " + last if last != "" else "You haven't finished a run yet.", 16, GREY)
 	line.custom_minimum_size.x = 760

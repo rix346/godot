@@ -12,6 +12,10 @@ extends RefCounted
 ## Tiered kinds come in each of TIERS and cost `cost` of that material (a
 ## stone wall costs 1 stone). The rest always cost wood. Taking something
 ## down gives all of it back.
+##
+## Raids (see raids.gd) break what you built in their way: HP is how much
+## damage that takes, by material, and a kind's `hp` is its share of it.
+## Spikes have none: raiders walk over them. What raiders break is lost.
 
 const TIERS := ["wood", "stone", "steel", "obsidian"]
 const MATERIALS := ["stone", "steel", "obsidian"]  # the ones besides wood, which main.gd keeps on its own
@@ -24,11 +28,12 @@ const COLORS := {
 }
 ## In the order the build bar shows them.
 const KINDS := {
-	wall = {name = "Wall", tiered = true, cost = 1, desc = "blocks you, enemies and arrows."},
-	gate = {name = "Gate", tiered = true, cost = 2, desc = "you walk through it, enemies can't."},
+	wall = {name = "Wall", tiered = true, cost = 1, hp = 1.0, desc = "blocks you, enemies and arrows (%d HP)."},
+	gate = {name = "Gate", tiered = true, cost = 2, hp = 1.0, desc = "you walk through it, enemies can't (%d HP)."},
 	spikes = {name = "Spikes", tiered = true, cost = 2, desc = "hurt enemies that step on them (%d damage). You can walk on them."},
-	barricade = {name = "Barricade", tiered = true, cost = 1, desc = "blocks walking, but arrows fly over it."},
-	campfire = {name = "Campfire", tiered = false, cost = 10, desc = "another campfire to sit by."},
+	barricade = {name = "Barricade", tiered = true, cost = 1, hp = 0.5, desc = "blocks walking, but arrows fly over it (%d HP)."},
+	totem = {name = "Totem", tiered = false, cost = 10, hp = 1.0, desc = "walk into it to call a raid on your base (%d HP)."},
+	campfire = {name = "Campfire", tiered = false, cost = 10, hp = 1.0, desc = "another campfire to sit by (%d HP)."},
 	soil = {name = "Soil", tiered = false, cost = 2, desc = "click water to turn it into ground."},
 	spawn = {name = "Spawn point", tiered = false, cost = 10, desc = "click open ground to appear there when you come home."},
 	portal = {name = "Portal", tiered = false, cost = 10, desc = "click open ground to move the portal there."},
@@ -42,6 +47,9 @@ const SOURCES := {
 }
 ## Damage spikes do to an enemy that steps on them, by tier.
 const SPIKE_DAMAGE := {wood = 2, stone = 4, steel = 7, obsidian = 12}
+## The damage raiders have to do to break a wall, by material. Gates,
+## totems and campfires take as much, and barricades half (`hp` in KINDS).
+const HP := {wood = 20, stone = 40, steel = 80, obsidian = 160}
 
 ## Dungeon drops: the chance an enemy drops a material, the first depth for
 ## each one, and how likely each is once it can drop (stone 6 : steel 3 :
@@ -69,6 +77,13 @@ static func cost(kind: String) -> int:
 	return KINDS[kind].cost
 
 
+## The damage it takes to break `kind` made of `tier` in a raid, or 0 for
+## what raiders don't break (spikes, and soil and the movers, which don't
+## stand anywhere).
+static func max_hp(kind: String, tier: String) -> int:
+	return int(HP[material(kind, tier)] * KINDS[kind].get("hp", 0.0))
+
+
 ## True for the kinds that stand on the map once they're built, and can be
 ## taken down again. Soil turns water into ground, and the spawn point and
 ## portal just move.
@@ -90,11 +105,13 @@ static func no_materials() -> Dictionary:
 	return pile
 
 
-## "Stone gate (2 stone): you walk through it, enemies can't."
+## "Stone gate (2 stone): you walk through it, enemies can't (40 HP)."
 static func describe(kind: String, tier: String) -> String:
 	var desc: String = KINDS[kind].desc
 	if kind == "spikes":
 		desc = desc % SPIKE_DAMAGE[tier]
+	elif KINDS[kind].has("hp"):
+		desc = desc % max_hp(kind, tier)
 	return "%s (%s): %s" % [label(kind, tier), amount(material(kind, tier), cost(kind)), desc]
 
 
@@ -138,16 +155,23 @@ static func roll_drop(depth: int, boss := false) -> Dictionary:
 		return {obsidian = BOSS_OBSIDIAN}
 	if randf() >= DROP_CHANCE:
 		return {}
+	var m := roll_material(depth)
+	return {m: 1} if m != "" else {}
+
+
+## One of the materials that can drop at `depth`, picked by DROP_WEIGHT, or
+## "" if none can.
+static func roll_material(depth: int) -> String:
 	var total := 0
 	for m in DROP_FROM:
 		if DROP_FROM[m] <= depth:
 			total += DROP_WEIGHT[m]
 	if total == 0:
-		return {}
+		return ""
 	var roll := randi() % total
 	for m in DROP_FROM:
 		if DROP_FROM[m] <= depth:
 			roll -= DROP_WEIGHT[m]
 			if roll < 0:
-				return {m: 1}
-	return {}
+				return m
+	return ""

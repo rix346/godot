@@ -5,7 +5,8 @@ extends Node2D
 ## enemy acts once in list order. Level-ups are resolved after the round.
 ## Depth 0 is your base (see base.gd): every run starts there, and a light
 ## hook can take you back up to it in the middle of a run. You build there
-## with the build bar (see builds.gd).
+## with the build bar (see builds.gd), and a totem you build calls a raid on
+## it (see raids.gd).
 
 const Base := preload("res://scripts/base.gd")
 const Unit := preload("res://scripts/unit.gd")
@@ -23,6 +24,7 @@ const Stats := preload("res://scripts/stats.gd")
 const CampfireUI := preload("res://scripts/campfire_ui.gd")
 const Builds := preload("res://scripts/builds.gd")
 const BuildBar := preload("res://scripts/build_bar.gd")
+const Raids := preload("res://scripts/raids.gd")
 
 const W := 30  # the screen is W x H tiles, and so are most floors
 const H := 18
@@ -146,6 +148,14 @@ var _loot_tex := {}  # "stone" -> art/stone.png and so on, null where there's no
 var _built_tex := {}  # "wall_stone" -> art/wall_stone.png and so on, loaded the first time one is drawn
 var _spawn_tex: Texture2D
 var _carry_hint := false  # said that materials only come home with a light hook
+var raid_wave := 0  # in the base: the raid's wave, the one on now or the last one beaten (see raids.gd); 0 with no raid
+var raid_strength := 1  # the depth raiders are as strong as: your level when the raid started
+var raid_break := 0  # turns until the next wave comes, between waves
+var wall_damage := {}  # in a raid: Vector2i -> the damage done to what you built there (or one of LAYOUT's walls)
+var _raid_ring := {}  # in a raid: the tiles just outside your land, where raiders come in (Vector2i -> true)
+var _raid_astar := AStarGrid2D.new()  # in a raid: raiders' paths, through walls when that's quicker
+var _break_from := 0  # the turn the last wave was beaten: the break starts counting after it
+var _totem_asked := false  # you walked into a totem: walking into it again calls a raid
 
 
 func _ready() -> void:
@@ -204,6 +214,11 @@ func _new_floor() -> void:
 	loot.clear()
 	built.clear()
 	_build_hover = NOWHERE
+	raid_wave = 0
+	raid_break = 0
+	wall_damage.clear()
+	_raid_ring.clear()
+	_totem_asked = false
 	shop = NOWHERE
 	shop_stock = []
 	well = NOWHERE
@@ -458,7 +473,7 @@ func _free_spots(area: Rect2i) -> Array:
 func _enemy_saves() -> Array:
 	var saves := []
 	for e in enemies:
-		if e.is_alive() and e.kind_name != "":
+		if e.is_alive() and e.kind_name != "" and not e.raider:
 			saves.append({kind = e.kind_name, depth = e.stat_depth, elite = e.elite, hp = e.hp, cell = [e.grid_pos.x, e.grid_pos.y], plot = [e.plot.x, e.plot.y]})
 	return saves
 
@@ -559,7 +574,7 @@ func _update_fov() -> void:
 					visible_cells[c] = true
 					seen_cells[c] = true
 	for e in enemies:
-		e.visible = visible_cells.has(e.grid_pos)
+		e.visible = visible_cells.has(e.grid_pos) or e.raider  # raiders show on dark land you don't own too
 	queue_redraw()
 	_minimap.queue_redraw()
 
@@ -682,6 +697,9 @@ func _draw() -> void:
 	for c in built:
 		if area.has_point(c):
 			_draw_built(c)
+	for c in wall_damage:
+		if area.has_point(c):
+			_draw_wall_hp(c)
 	if in_base():
 		_draw_spawn()
 		_draw_land_for_sale(area)
@@ -838,16 +856,24 @@ func _draw_built(c: Vector2i) -> void:
 	var b: Dictionary = built[c]
 	if b.kind == "campfire" or _is_wooden_wall(c):
 		return
-	var art_name := "%s_%s" % [b.kind, b.tier]
+	var art_name: String = "%s_%s" % [b.kind, b.tier] if Builds.KINDS[b.kind].tiered else b.kind
 	if not _built_tex.has(art_name):
 		_built_tex[art_name] = _load_art(art_name)
 	var at := Vector2(c * TILE)
 	if _built_tex[art_name]:
 		draw_texture_rect(_built_tex[art_name], Rect2(at, Vector2(TILE, TILE)), false)
 		return
-	var col: Color = Builds.COLORS[b.tier]
+	var col: Color = Builds.COLORS[Builds.material(b.kind, b.tier)]
 	var dark := col.darkened(0.5)
 	match b.kind:
+		"totem":  # a carved post with wings and a face, its eyes red in a raid
+			draw_rect(Rect2(at + Vector2(11, 4), Vector2(10, TILE - 6)), col)
+			draw_rect(Rect2(at + Vector2(11, 4), Vector2(10, TILE - 6)), dark, false, 1)
+			draw_rect(Rect2(at + Vector2(3, 9), Vector2(TILE - 6, 4)), dark)
+			var eyes := Color(1, 0.25, 0.15) if raid_wave > 0 else Color(0.15, 0.1, 0.05)
+			for x in [13, 17]:
+				draw_rect(Rect2(at + Vector2(x, 15), Vector2(2, 2)), eyes)
+			draw_line(at + Vector2(13, 21), at + Vector2(19, 21), dark, 2)
 		"wall":  # bricks
 			draw_rect(Rect2(at, Vector2(TILE - 1, TILE - 1)), col)
 			for y in [10, 21]:
@@ -873,6 +899,15 @@ func _draw_built(c: Vector2i) -> void:
 			draw_line(at + Vector2(4, 5), at + Vector2(TILE - 4, TILE - 5), col, 5)
 			draw_line(at + Vector2(TILE - 4, 5), at + Vector2(4, TILE - 5), col, 5)
 			draw_line(at + Vector2(1, TILE / 2), at + Vector2(TILE - 1, TILE / 2), dark, 4)
+
+
+## How much is left of something raiders are hitting: a bar along the
+## bottom, like the units' HP.
+func _draw_wall_hp(c: Vector2i) -> void:
+	var at := Vector2(c * TILE)
+	var frac := float(_wall_hp(c)) / _wall_max_hp(c)
+	draw_rect(Rect2(at + Vector2(3, TILE - 5), Vector2(TILE - 6, 3)), Color(0.25, 0, 0))
+	draw_rect(Rect2(at + Vector2(3, TILE - 5), Vector2((TILE - 6) * frac, 3)), Color(1, 0.75, 0.2))
 
 
 ## Where you appear in your base: art/spawn_point.png if it exists, else a
@@ -929,8 +964,9 @@ func _draw_minimap() -> void:
 	if in_base():
 		if _land_tex:
 			_minimap.draw_texture_rect(_land_tex, Rect2(Vector2.ZERO, _minimap.size), false)
-		for e in enemies:
-			_minimap.draw_rect(Rect2(Vector2((e.grid_pos - map_origin) * px), Vector2(px, px)), LAND_COLORS.enemy)
+		for e in enemies:  # raiders still outside your land show at its edge
+			var at: Vector2i = (e.grid_pos - map_origin).clamp(Vector2i.ZERO, Vector2i(map_w - 1, map_h - 1))
+			_minimap.draw_rect(Rect2(Vector2(at * px), Vector2(px, px)), LAND_COLORS.enemy)
 	else:
 		for c in seen_cells:
 			if floor_cells.has(c):
@@ -976,7 +1012,7 @@ func _land_color(c: Vector2i) -> Color:
 	if base_props.has(c):
 		return LAND_COLORS[base_props[c]]
 	if built.has(c) and not _is_wooden_wall(c):
-		return Builds.COLORS[built[c].tier]
+		return Builds.COLORS[Builds.material(built[c].kind, built[c].tier)]
 	return LAND_COLORS.floor if floor_cells.has(c) else LAND_COLORS.wall
 
 
@@ -1067,12 +1103,23 @@ func _player_step(dir: Vector2i) -> bool:
 		_use_well()  # no turn passes here either
 		return false
 	if base_props.get(target, "") == "campfire":
-		_open_campfire()  # or here
+		if raid_wave > 0:
+			_log("No time to sit by the fire: it's a raid!")
+			_refresh_hud()
+		else:
+			_open_campfire()  # or here
+		return false
+	if built.has(target) and built[target].kind == "totem":
+		_use_totem()  # or here
 		return false
 	var enemy = _enemy_at(target)
 	if enemy:
 		_player_attack(enemy, dir)
 		return true
+	if target == stairs and in_base() and raid_wave > 0:
+		_log("The portal won't open during a raid.")
+		_refresh_hud()
+		return false
 	if Base.YIELDS.has(base_props.get(target, "")):
 		_gather(target, dir)
 		return true
@@ -1211,6 +1258,7 @@ func _update_reticle() -> void:
 
 
 func _end_player_turn() -> void:
+	_totem_asked = false
 	player.end_turn()
 	_run_enemies()
 	if state != State.DEAD and player.poison_turns > 0:
@@ -1225,6 +1273,7 @@ func _end_player_turn() -> void:
 	if player.shield_turns > 0:
 		player.shield_turns -= 1
 		player.queue_redraw()
+	_raid_tick()
 	_update_fov()
 	turn += 1
 	_check_level_up()
@@ -1246,6 +1295,9 @@ func _run_enemies() -> void:
 func _enemy_act(e) -> void:
 	if e.has_method("boss_turn"):
 		e.boss_turn(self)
+		return
+	if e.raider:
+		_raider_act(e)
 		return
 	var d := _dist(e.grid_pos, player.grid_pos)
 	if d == 1:
@@ -1319,7 +1371,7 @@ func _drop_coin(e) -> void:
 	var n: int = e.coin_drop()
 	if n == 0:
 		return
-	if player.coin_magnet:
+	if player.coin_magnet or not floor_cells.has(e.grid_pos):  # a raider outside your land: out of reach, so it's yours
 		player.coins += n
 		stats.coins += n
 		for i in n:
@@ -1345,6 +1397,12 @@ func _pick_up_coins(cell: Vector2i) -> void:
 func _drop_loot(e) -> void:
 	var drop := Builds.roll_drop(e.stat_depth, e.has_method("boss_turn"))
 	if drop.is_empty():
+		return
+	if not floor_cells.has(e.grid_pos):  # a raider outside your land: out of reach, so it goes straight into your base
+		for m in drop:
+			_add_material(m, drop[m])
+		player.popup("+" + Builds.list(drop), Builds.COLORS[drop.keys()[0]].lightened(0.3))
+		_save_base()
 		return
 	var pile: Dictionary = loot.get(e.grid_pos, {})
 	for m in drop:
@@ -1644,7 +1702,8 @@ func _aim_break_wall(key: int) -> bool:
 	else:
 		floor_cells[cell] = true
 		built.erase(cell)  # in the base: what it was made of is lost
-		astar.set_point_solid(cell, false)
+		wall_damage.erase(cell)
+		_cell_changed(cell)
 		player.bump(dir)
 		_rubble(cell)
 		_log("You smash through the wall!")
@@ -1756,8 +1815,8 @@ func _add_material(m: String, n: int) -> void:
 		materials[m] = materials.get(m, 0) + n
 
 
-## A left click in the base (see _build_action). No turn passes. Returns true
-## if the map changed.
+## A left click in the base (see _build_action). No turn passes, except in
+## a raid. Returns true if the map changed.
 func _build_at(cell: Vector2i) -> bool:
 	if state != State.PLAYER_TURN or breaking:
 		return false
@@ -1766,7 +1825,7 @@ func _build_at(cell: Vector2i) -> bool:
 		_take_down(cell)
 	elif action == "build":
 		var kind: String = _build_bar.kind
-		var tier: String = _build_bar.tier
+		var tier: String = _build_bar.tier if Builds.KINDS[kind].tiered else ""
 		var m := Builds.material(kind, tier)
 		if not _can_afford():
 			_log("You need %s to %s. You have %d." % [Builds.amount(m, Builds.cost(kind)), Builds.verb(kind, tier), _stock(m)])
@@ -1776,10 +1835,12 @@ func _build_at(cell: Vector2i) -> bool:
 		_build(cell, kind, tier)
 	else:
 		return false
-	astar.set_point_solid(cell, _blocks_enemies(cell))
+	_cell_changed(cell)
 	_land_changed()
 	_refresh_hud()
 	queue_redraw()
+	if raid_wave > 0:
+		_end_player_turn()  # in a raid, building takes a turn
 	return true
 
 
@@ -1824,6 +1885,7 @@ func _place(cell: Vector2i, kind: String, tier: String) -> void:
 
 ## Takes down what's at `cell` (see _build_action), and gives back what it cost.
 func _take_down(cell: Vector2i) -> void:
+	wall_damage.erase(cell)  # in a raid: you still get all of it back
 	if built.has(cell):
 		var b: Dictionary = built[cell]
 		_add_material(Builds.material(b.kind, b.tier), Builds.cost(b.kind))
@@ -1850,7 +1912,7 @@ func _gather(cell: Vector2i, dir: Vector2i) -> void:
 	var n: int = Base.YIELDS[prop][1]
 	base_props.erase(cell)
 	floor_cells[cell] = true
-	astar.set_point_solid(cell, false)
+	_cell_changed(cell)
 	_add_material(m, n)
 	if prop == "tree":
 		stats.trees += 1
@@ -1876,6 +1938,216 @@ func _save_base() -> void:
 func _land_changed() -> void:
 	_save_base()
 	_refresh_land_map()
+
+
+# --- Raids ---------------------------------------------------------------------
+
+## Walking into a totem you built (no turn passes): the first time it says
+## what a raid is, and walking into it again calls one.
+func _use_totem() -> void:
+	if raid_wave > 0:
+		_log("The raid is already on.")
+	elif _totem_asked:
+		_start_raid()
+	else:
+		_totem_asked = true
+		_log("Walk into the totem again to call a raid: %d waves of raiders as strong as on depth %d. If they kill you, your run is over." % [Raids.WAVES.size(), player.level])
+	_refresh_hud()
+
+
+## The totem calls a raid: the first wave comes in from outside your land.
+func _start_raid() -> void:
+	raid_wave = 1
+	raid_strength = player.level
+	raid_break = 0
+	wall_damage.clear()
+	_raid_ring = Raids.ring(land, map_rect())
+	_build_raid_astar()
+	var n := _spawn_wave()
+	_log("The totem roars! Wave 1 of %d: %d raiders are coming from outside your land." % [Raids.WAVES.size(), n])
+	queue_redraw()
+	_minimap.queue_redraw()
+
+
+## The raiders of wave `raid_wave`, on the tiles just outside your land, as
+## far from you as there's room for. Returns how many came.
+func _spawn_wave() -> int:
+	var taken := {}
+	for e in enemies:
+		taken[e.grid_pos] = true
+	var free := _raid_ring.keys().filter(func(c): return not taken.has(c))
+	var far := free.filter(func(c): return _dist(c, player.grid_pos) >= Raids.SPAWN_DIST)
+	var count: int = Raids.WAVES[raid_wave - 1]
+	var spots: Array = far if far.size() >= count else free
+	spots.shuffle()
+	for i in mini(count, spots.size()):
+		var e := Enemy.new()
+		e.setup(Enemy.random_kind(raid_strength), raid_strength)
+		if randf() < Enemy.elite_chance(raid_strength):
+			e.make_elite()
+		e.raider = true
+		e.plot = NOWHERE  # it came with no land
+		_add_enemy(e, spots[i])
+	return mini(count, spots.size())
+
+
+## The last raider of a wave is dead: its reward, then a break before the
+## next wave, or the end of the raid.
+func _wave_beaten() -> void:
+	var got := Raids.reward(raid_wave, raid_strength)
+	player.coins += got.coins
+	stats.coins += got.coins
+	for m in got.materials:
+		_add_material(m, got.materials[m])
+	_save_base()
+	var prize := "+%d coins" % got.coins
+	if not got.materials.is_empty():
+		prize += " and " + Builds.list(got.materials)
+	player.popup(prize, GOLD)
+	if raid_wave < Raids.WAVES.size():
+		raid_break = Raids.BREAK
+		_break_from = turn
+		_log("Wave %d beaten! %s. Wave %d comes in %d turns." % [raid_wave, prize, raid_wave + 1, Raids.BREAK])
+	else:
+		_end_raid()
+		_log("You held off the raid! %s. Your walls are patched up." % prize)
+
+
+## Every turn of a raid: between waves, the next one gets closer, and comes.
+func _raid_tick() -> void:
+	if raid_wave == 0 or raid_break == 0 or turn <= _break_from:
+		return
+	raid_break -= 1
+	if raid_break > 0:
+		return
+	raid_wave += 1
+	var n := _spawn_wave()
+	_log("Wave %d of %d: %d raiders are coming!" % [raid_wave, Raids.WAVES.size(), n])
+	_minimap.queue_redraw()
+
+
+## The raid is over and you held: what's left of the walls is patched up.
+func _end_raid() -> void:
+	raid_wave = 0
+	raid_break = 0
+	wall_damage.clear()
+	_raid_ring.clear()
+	stats.raids += 1
+	_save_stats()
+	queue_redraw()
+
+
+## A raider's turn: it knows where you are, wherever you are on your land.
+## It hits you next to it, shoots you if it can (only from your land), and
+## otherwise takes the next step toward you, breaking what's in its way.
+func _raider_act(e) -> void:
+	var d := _dist(e.grid_pos, player.grid_pos)
+	if d == 1:
+		_attack(e, player)
+		return
+	if d <= e.attack_range and Base.tile(e.grid_pos, land) != "" and _clear_line(e.grid_pos, player.grid_pos):
+		_zap(e.grid_pos, player.grid_pos, Color(1, 0.9, 0.5))
+		_attack(e, player, true)
+		return
+	var path := _raid_astar.get_id_path(e.grid_pos, player.grid_pos, true)
+	if path.size() < 2:
+		return
+	var next: Vector2i = path[1]
+	if _breakable(next):
+		_hit_wall(e, next)
+	elif next != player.grid_pos and _enemy_at(next) == null:
+		e.move_to(next)
+		_spikes(e)
+
+
+## A raider hits what you built at `c` (a wall, gate, barricade, totem or
+## campfire), and breaks it once it's taken as much damage as it has HP
+## (Builds.max_hp).
+func _hit_wall(e, c: Vector2i) -> void:
+	e.bump(c - e.grid_pos)
+	wall_damage[c] = wall_damage.get(c, 0) + e.attack
+	if _wall_hp(c) > 0:
+		_set_raid_cell(c)  # it's quicker to break now
+		queue_redraw()
+		return
+	var what := _wall_name(c)
+	var col: Color = Builds.COLORS[Builds.material(built[c].kind, built[c].tier)] if built.has(c) else Builds.COLORS.wood
+	wall_damage.erase(c)
+	built.erase(c)  # what it was made of is lost
+	base_props.erase(c)  # a campfire you built
+	floor_cells[c] = true
+	_cell_changed(c)
+	_rubble(c, col)
+	_log("%s breaks the %s!" % [e.display_name, what])
+	_land_changed()
+	queue_redraw()
+
+
+## True for what raiders break: what you built that's in the way (all but
+## spikes), and LAYOUT's walls (wooden walls). Not trees, water or the first
+## campfire.
+func _breakable(c: Vector2i) -> bool:
+	if built.has(c):
+		return Builds.max_hp(built[c].kind, built[c].tier) > 0
+	return Base.tile(c, land) == "#" and not floor_cells.has(c)
+
+
+func _wall_max_hp(c: Vector2i) -> int:
+	return Builds.max_hp(built[c].kind, built[c].tier) if built.has(c) else Builds.max_hp("wall", "wood")
+
+
+## The HP something raiders hit has left in this raid.
+func _wall_hp(c: Vector2i) -> int:
+	return _wall_max_hp(c) - wall_damage.get(c, 0)
+
+
+## "stone wall", "wooden gate", "steel barricade", "totem".
+func _wall_name(c: Vector2i) -> String:
+	if built.has(c):
+		return Builds.label(built[c].kind, built[c].tier).to_lower()
+	return Builds.label("wall", "wood").to_lower()
+
+
+## Enemies' paths after `c` changed (built on, taken down, broken, a tree
+## chopped...), and raiders' too in a raid.
+func _cell_changed(c: Vector2i) -> void:
+	astar.set_point_solid(c, _blocks_enemies(c))
+	if raid_wave > 0:
+		_set_raid_cell(c)
+
+
+## Raiders' pathfinding for this raid: your land and the ring of tiles just
+## outside it (see _raid_cost).
+func _build_raid_astar() -> void:
+	var area := map_rect().grow(1)
+	_raid_astar.region = area
+	_raid_astar.cell_size = Vector2(1, 1)
+	_raid_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+	_raid_astar.update()
+	for x in range(area.position.x, area.end.x):
+		for y in range(area.position.y, area.end.y):
+			_set_raid_cell(Vector2i(x, y))
+
+
+func _set_raid_cell(c: Vector2i) -> void:
+	var cost := _raid_cost(c)
+	_raid_astar.set_point_solid(c, cost == 0.0)
+	if cost > 0.0:
+		_raid_astar.set_point_weight_scale(c, cost)
+
+
+## How hard it is for raiders to get through `c`: 1 for open ground, spikes
+## included, and the tiles just outside your land; more for something
+## they'd have to break, the more HP it has left (Raids.WALL_STEPS); 0 where
+## they can't go at all (trees, water...).
+func _raid_cost(c: Vector2i) -> float:
+	if _raid_ring.has(c):
+		return 1.0
+	if Base.tile(c, land) == "":
+		return 0.0
+	if _breakable(c):
+		return 1.0 + ceilf(_wall_hp(c) / Raids.WALL_STEPS)
+	return 1.0 if floor_cells.has(c) else 0.0
 
 
 # --- Campfire ------------------------------------------------------------------
@@ -2116,7 +2388,10 @@ func _on_enemy_died(e) -> void:
 	e.queue_free()
 	if in_base():
 		_save_base()  # enemies on your land don't come back
-		if Base.PLOT_NAMES.has(e.plot) and not enemies.any(func(o): return o.plot == e.plot):
+		if e.raider:
+			if raid_wave > 0 and raid_break == 0 and not enemies.any(func(o): return o.raider):
+				_wave_beaten()
+		elif Base.PLOT_NAMES.has(e.plot) and not enemies.any(func(o): return o.plot == e.plot):
 			_log("The land to the %s is safe now." % Base.PLOT_NAMES[e.plot])
 	elif enemies.is_empty():
 		_floor_cleared()
@@ -2137,7 +2412,9 @@ func _on_player_died(_p) -> void:
 	if not carried.is_empty():
 		_log("You lost the %s you were carrying." % Builds.list(carried))
 		carried.clear()
-	var where := "in your base" if in_base() else "on depth %d" % depth
+	var where := "on depth %d" % depth
+	if in_base():
+		where = "in a raid on your base" if raid_wave > 0 else "in your base"
 	_log("You died %s at level %d. Press R to go back to your base, or Esc for the menu." % [where, player.level])
 	stats.last = {depth = depth, level = player.level, kills = run_kills, turns = turn, by = _hurt_by}
 	_save_stats()
@@ -2355,7 +2632,13 @@ func _refresh_hud() -> void:
 			wish_txt.append("%s x%d" % [w.name, _wish(w.id)])
 	var foes := ""
 	if in_base():
-		foes = "   Enemies %d" % enemies.size() if not enemies.is_empty() else ""  # on your land
+		var raiders := enemies.filter(func(e): return e.raider).size()
+		if raid_wave > 0 and raid_break > 0:
+			foes = "   Raid: wave %d/%d in %s" % [raid_wave + 1, Raids.WAVES.size(), Stats.count(raid_break, "turn")]
+		elif raid_wave > 0:
+			foes = "   Raid: wave %d/%d, %d left" % [raid_wave, Raids.WAVES.size(), raiders]
+		if enemies.size() > raiders:
+			foes += "   Enemies %d" % (enemies.size() - raiders)  # on your land
 	else:
 		var boss = _boss()
 		# A boss on its own shows its HP. Boss Madness can bring more, or other enemies along.

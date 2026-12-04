@@ -75,9 +75,11 @@ func _button(text: String, group: ButtonGroup) -> Button:
 	on.bg_color = Color(0.22, 0.17, 0.1)
 	on.border_color = GOLD
 	on.set_border_width_all(2)
-	on.set_content_margin_all(5)
-	on.content_margin_left = 8
-	on.content_margin_right = 8
+	# The same margins as the button's normal look: a button keeps the size it
+	# had when it was made, so a wider margin would cut its text when it's picked.
+	var normal := b.get_theme_stylebox("normal")
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		on.set_content_margin(side, normal.get_margin(side))
 	b.add_theme_stylebox_override("pressed", on)
 	b.add_theme_stylebox_override("hover_pressed", on)
 	b.mouse_entered.connect(func(): hovered.emit())
