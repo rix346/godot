@@ -36,6 +36,7 @@ var attack_range := 1
 var slow := false
 var poison := 0
 var resting := false
+var held := 0  # Bear Trap: its turns left stuck in the trap (main.gd skips them)
 var elite := false
 var arrow_mult := 1.0  # share of arrow damage it takes (the Cow takes less)
 var danger: Array[Vector2i] = []  # tiles a boss attack is about to hit, drawn by main.gd
@@ -90,11 +91,12 @@ func coin_chance() -> float:
 	return minf(0.9, 0.1 + 0.08 * xp_value)
 
 
-## Coins dropped on death: elites always drop one, others roll coin_chance().
-func coin_drop() -> int:
+## Coins dropped on death: elites always drop one, others roll coin_chance(),
+## plus `bonus` (Scavenger cards), up to 100%.
+func coin_drop(bonus := 0.0) -> int:
 	if elite:
 		return 1
-	return 1 if randf() < coin_chance() else 0
+	return 1 if randf() < minf(1.0, coin_chance() + bonus) else 0
 
 
 ## Slow enemies alternate between acting and resting. Returns true if this
@@ -134,3 +136,13 @@ func _draw() -> void:
 		_draw_hp_bar()  # back on top of the frame
 	if resting:
 		draw_string(ThemeDB.fallback_font, Vector2(TILE - 10, 10), "z", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
+	if held > 0:
+		# Bear Trap: steel jaws shut round its feet, just above the HP bar.
+		var dark := Color(0.1, 0.1, 0.12)
+		var jaw := Color(0.8, 0.82, 0.86)
+		for x in range(3, TILE - 6, 5):
+			var tooth := PackedVector2Array([Vector2(x, TILE - 7), Vector2(x + 2.5, TILE - 14), Vector2(x + 5, TILE - 7)])
+			draw_colored_polygon(tooth, jaw)
+			draw_polyline(tooth, dark, 1)
+		draw_line(Vector2(2, TILE - 7), Vector2(TILE - 2, TILE - 7), dark, 4)
+		draw_line(Vector2(2, TILE - 7), Vector2(TILE - 2, TILE - 7), jaw, 2)

@@ -60,6 +60,11 @@ func equip(card: Dictionary) -> void:
 	crit_chance += weapon.get("crit", 0.0)
 
 
+## How many copies of a card you hold (see cards.gd).
+func stacks(id: String) -> int:
+	return card_stacks.get(id, 0)
+
+
 func find_skill(id: String) -> Dictionary:
 	for s in skills:
 		if s.id == id:

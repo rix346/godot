@@ -12,8 +12,9 @@ extends SceneTree
 # Stories, and burning cards for wood), buying the land around your base
 # (its trees, rocks, ore, water and enemies), building (every kind and
 # material on the build bar, and the materials enemies drop and you carry
-# home) and raids (the totem, the waves, raiders breaking walls, rewards),
-# and prints FAIL for anything that's broken.
+# home), raids (the totem, the waves, raiders breaking walls, rewards) and
+# the newer commons and rares (Scavenger to Bear Trap), and prints FAIL for
+# anything that's broken.
 const Base := preload("res://scripts/base.gd")
 const Builds := preload("res://scripts/builds.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
@@ -107,6 +108,7 @@ func _initialize():
 	check_building_rules(main)
 	check_raid_rules(main)
 	check_raid_heat(main)
+	check_more_cards(main)
 
 	main.depth = 3
 	main._new_floor()
@@ -258,10 +260,13 @@ func check_rules(main) -> void:
 	var player = main.player
 
 	# Level-ups never offer 3 weapons once you hold one, but can with fists.
+	# That's rare with so many other cards (about 1 roll in 330), so roll
+	# until it happens.
 	var all_weapons := 0
-	for i in 3000:
+	for i in 100000:
 		if Cards.roll_choices(player).all(func(c): return c.type == "weapon"):
 			all_weapons += 1
+			break
 	check(all_weapons > 0, "with fists, 3 weapon cards should be possible")
 	player.equip(card("sword"))
 	for i in 3000:
@@ -2536,3 +2541,301 @@ func check_raid_heat(main) -> void:
 	player.xp_to_next = xp_to_next
 	player.thorns = thorns
 	main.wood = 0
+
+
+## A row of `n` open floor tiles going right from the tile returned, with
+## nothing on them (no shopkeeper, well, stairs or light hook).
+func open_row(main, n: int) -> Vector2i:
+	var busy := [main.shop, main.well, main.stairs, main.hook]
+	for c in main.floor_cells:
+		var ok := true
+		for i in n:
+			var t: Vector2i = c + Vector2i.RIGHT * i
+			if not main.floor_cells.has(t) or t in busy or main.astar.is_point_solid(t):
+				ok = false
+				break
+		if ok:
+			return c
+	return main.NOWHERE
+
+
+## The commons and rares added together: Scavenger, Prospector, Lumberjack,
+## Antidote, Quick Feet, Deep Breath, Thick Skull, Bully, Lucky Coin,
+## Executioner, Dash and Bear Trap.
+func check_more_cards(main) -> void:
+	var player = main.player
+	var saved := {stacks = player.card_stacks.duplicate(), skills = player.skills.duplicate(true), max_hp = player.max_hp,
+		crit = player.crit_chance, berserk = player.berserk, thorns = player.thorns, armor = player.armor,
+		lifesteal = player.lifesteal, weapon = player.weapon, revives = player.revives, magnet = player.coin_magnet,
+		regen = player.regen_every, kill_heal = player.kill_heal, coins = player.coins}
+	player.card_stacks.clear()
+	player.skills.clear()
+	player.equip({})
+	player.crit_chance = 0.0
+	player.berserk = 0.0
+	player.thorns = 0
+	player.armor = 0
+	player.lifesteal = 0
+	player.revives = 0
+	player.coin_magnet = false
+	player.regen_every = 0
+	player.kill_heal = 0
+	player.shield_turns = 0
+	player.poison_turns = 0
+	player.max_hp = 20
+	player.hp = 20
+	main.state = main.State.PLAYER_TURN
+
+	var count := {}
+	for c in Cards.POOL:
+		count[c.rarity] = count.get(c.rarity, 0) + 1
+	check(count.common == 16 and count.rare == 13, "16 commons and 13 rares (%s)" % count)
+
+	# Lumberjack: +1 wood from every tree, up to 3 times.
+	check(main.in_base(), "these checks start in the base")
+	var tree: Vector2i = main.NOWHERE
+	var stand: Vector2i = main.NOWHERE
+	for c in main.base_props:
+		for d in main.DIRS:
+			if tree == main.NOWHERE and main.base_props[c] == "tree" and main.floor_cells.has(c + d) and main._enemy_at(c + d) == null:
+				tree = c
+				stand = c + d
+	Cards.apply(player, card("lumberjack"))
+	Cards.apply(player, card("lumberjack"))
+	player.place(stand)
+	var wood: int = main.wood
+	press(main, ARROW_KEYS[tree - stand])
+	check(main.wood == wood + Base.WOOD_PER_TREE + 2 and main.log_lines.back() == "You chop down the tree. +%d wood." % (Base.WOOD_PER_TREE + 2), "2 Lumberjacks: a tree gives 2 more wood (%s)" % main.log_lines.back())
+	Cards.apply(player, card("lumberjack"))
+	check(not Cards.can_offer(player, card("lumberjack")), "Lumberjack stops at 3")
+	DirAccess.remove_absolute(main.base_save_path)
+
+	main.depth = 3
+	main._new_floor()
+	clear_enemies(main)
+	main.coins.clear()
+	main.loot.clear()
+	var row: Vector2i = open_row(main, 6)
+	check(row != main.NOWHERE, "a row of open floor to test on")
+
+	# Scavenger: +10% coin chance each. With all 9, even a Rat (18%) always drops one.
+	var rat = Enemy.new()
+	rat.setup(Enemy.kind_named("Rat"), 1)
+	main._add_enemy(rat, row + Vector2i.RIGHT * 5)
+	check(rat.coin_chance() + Cards.SCAVENGER * (card("scavenger").max_stacks - 1) < 1.0 and rat.coin_chance() + Cards.SCAVENGER * card("scavenger").max_stacks >= 1.0, "Scavenger stops once a Rat always drops a coin")
+	for i in card("scavenger").max_stacks:
+		Cards.apply(player, card("scavenger"))
+	check(not Cards.can_offer(player, card("scavenger")), "Scavenger stops at %d" % card("scavenger").max_stacks)
+	for i in 20:
+		main._drop_coin(rat)
+	check(main.coins.get(rat.grid_pos, 0) == 20, "with every Scavenger, a Rat always drops a coin (%d of 20)" % main.coins.get(rat.grid_pos, 0))
+
+	# Prospector: +10% material chance each, 8 of them make it 100%.
+	check(Builds.DROP_CHANCE + Cards.PROSPECTOR * (card("prospector").max_stacks - 1) < 1.0 and Builds.DROP_CHANCE + Cards.PROSPECTOR * card("prospector").max_stacks >= 1.0, "Prospector stops once every enemy drops a material")
+	for i in card("prospector").max_stacks:
+		Cards.apply(player, card("prospector"))
+	var got := 0
+	for i in 20:
+		main.loot.clear()
+		main._drop_loot(rat)
+		got += 1 if main.loot.has(rat.grid_pos) else 0
+	check(got == 20, "with every Prospector, enemies always drop a material (%d of 20)" % got)
+	main.coins.clear()
+	main.loot.clear()
+	clear_enemies(main)
+
+	# Antidote: poison lasts half as long, rounded up (a Spider's 3 turns: 2).
+	var spider = Enemy.new()
+	spider.setup(Enemy.kind_named("Spider"), 3)
+	player.place(row)
+	main._add_enemy(spider, row + Vector2i.RIGHT)
+	Cards.apply(player, card("antidote"))
+	main._attack(spider, player)
+	check(player.poison_turns == 2, "Antidote: a Spider poisons you for 2 turns, not 3 (%d)" % player.poison_turns)
+	check(not Cards.can_offer(player, card("antidote")), "Antidote is taken once")
+
+	# Quick Feet: 5% dodge each, up to 3. A dodged hit does nothing: no damage, poison or thorns.
+	player.poison_turns = 0
+	player.thorns = 1
+	player.hp = player.max_hp
+	player.card_stacks["quick_feet"] = 20  # 100%, just for this check
+	main._attack(spider, player)
+	check(player.hp == player.max_hp and player.poison_turns == 0 and spider.hp == spider.max_hp and main.log_lines.back() == "You dodge Spider.", "a dodged hit does nothing (%s)" % main.log_lines.back())
+	player.thorns = 0
+	player.card_stacks.erase("quick_feet")
+	for i in 3:
+		Cards.apply(player, card("quick_feet"))
+	check(not Cards.can_offer(player, card("quick_feet")), "Quick Feet stops at 3")
+	var dodged := 0
+	for i in 400:
+		player.hp = player.max_hp
+		main._attack(spider, player)
+		dodged += 1 if main.log_lines.back() == "You dodge Spider." else 0
+	check(dodged >= 25 and dodged <= 100, "3 Quick Feet dodge about 15%% of hits (%d of 400)" % dodged)
+	player.card_stacks.erase("quick_feet")
+	player.poison_turns = 0
+	clear_enemies(main)
+
+	# Thick Skull: +3 max HP, and you heal to full.
+	player.hp = 5
+	Cards.apply(player, card("thick_skull"))
+	check(player.max_hp == 23 and player.hp == 23, "Thick Skull: +3 max HP and a full heal (%d/%d)" % [player.hp, player.max_hp])
+
+	# Bully: +2 damage to enemies with less HP than you.
+	Cards.apply(player, card("bully"))
+	rat = Enemy.new()
+	rat.setup(Enemy.kind_named("Rat"), 1)
+	main._add_enemy(rat, row + Vector2i.RIGHT)
+	var goblin = Enemy.new()
+	goblin.setup(Enemy.kind_named("Goblin"), 1)
+	main._add_enemy(goblin, row + Vector2i.RIGHT * 2)
+	player.hp = 5
+	main._hit(player, rat, 1, "hit")
+	main._hit(player, goblin, 1, "hit")
+	check(rat.hp == rat.max_hp - 3 and goblin.hp == goblin.max_hp - 1, "Bully: +2 damage to a Rat (4 HP) when you have 5, not to a Goblin (7 HP)")
+	Cards.remove(player, card("bully"))
+	clear_enemies(main)
+
+	# Executioner: double damage to enemies below 25% HP.
+	Cards.apply(player, card("executioner"))
+	var orc = Enemy.new()
+	orc.setup(Enemy.kind_named("Orc"), 1)
+	main._add_enemy(orc, row + Vector2i.RIGHT)
+	orc.max_hp = 40
+	orc.hp = 9
+	main._hit(player, orc, 3, "hit")
+	check(orc.hp == 3 and main.log_lines.back().ends_with("for 6 (executed!)."), "Executioner: double damage below 25%% HP (%s)" % main.log_lines.back())
+	orc.hp = 10
+	main._hit(player, orc, 3, "hit")
+	check(orc.hp == 7, "but not at 25%")
+	check(not Cards.can_offer(player, card("executioner")), "Executioner is taken once")
+	clear_enemies(main)
+
+	# Deep Breath: the stairs heal 10% more of your max HP each, up to all of it.
+	check(is_equal_approx(main.descend_heal(), main.DESCEND_HEAL), "the stairs heal 30% without it")
+	Cards.apply(player, card("deep_breath"))
+	Cards.apply(player, card("deep_breath"))
+	player.max_hp = 20
+	player.hp = 1
+	main._descend()
+	check(player.hp == 11 and main.depth == 4, "2 Deep Breaths: the stairs heal 50%% (%d)" % player.hp)
+	for i in card("deep_breath").max_stacks - 2:
+		Cards.apply(player, card("deep_breath"))
+	check(is_equal_approx(main.descend_heal(), 1.0) and not Cards.can_offer(player, card("deep_breath")), "Deep Breath stops when the stairs heal all of it")
+
+	# Lucky Coin: 10% each that the shop's next reroll is free, up to 10.
+	clear_enemies(main)
+	row = open_row(main, 6)
+	check(not main._lucky_reroll(), "no free rerolls without Lucky Coin")
+	for i in 10:
+		Cards.apply(player, card("lucky_coin"))
+	check(not Cards.can_offer(player, card("lucky_coin")) and main._lucky_reroll(), "10 Lucky Coins: every reroll is free")
+	main.shop = row + Vector2i.RIGHT * 5
+	main.shop_stock = main._roll_shop_stock()
+	main.shop_free_reroll = true
+	player.coins = 0
+	main._open_shop()
+	check(main._shop_ui._reroll.text == "Reroll for free  [R]", "the shop says the reroll is free (%s)" % main._shop_ui._reroll.text)
+	main._shop_ui._try_reroll()
+	check(player.coins == 0 and main.log_lines.back() == "Rerolled the shop for free (Lucky Coin).", "a free reroll costs nothing (%s)" % main.log_lines.back())
+	check(main.shop_free_reroll and main._shop_ui._reroll.text == "Reroll for free  [R]", "and the next one is rolled again: with 10, free again")
+	player.card_stacks.erase("lucky_coin")
+	main._shop_ui._try_reroll()
+	check(not main.shop_free_reroll and main._shop_ui._reroll.text == "Reroll for %d coins  [R]" % ShopUI.REROLL_PRICE, "without Lucky Coin the next reroll costs coins again")
+	main._shop_ui._close()
+	main.shop = main.NOWHERE
+
+	# Dash: a direction, then the furthest tile you can land on, up to 3
+	# away, over enemies but not walls.
+	Cards.apply(player, card("dash"))
+	var dash_key: int = KEY_1 + player.skills.size() - 1
+	var dash: Dictionary = player.find_skill("dash")
+	player.place(row)
+	var turn: int = main.turn
+	press(main, dash_key)
+	check(main.dashing and main.turn == turn, "Dash waits for a direction")
+	press(main, KEY_ESCAPE)
+	check(not main.dashing and dash.ready_in == 0 and main.turn == turn and main.log_lines.back() == "Dash cancelled.", "Esc cancels Dash")
+	rat = Enemy.new()
+	rat.setup(Enemy.kind_named("Rat"), 1)
+	main._add_enemy(rat, row + Vector2i.RIGHT)
+	main.coins[row + Vector2i.RIGHT * 3] = 2
+	player.coins = 0
+	press(main, dash_key)
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == row + Vector2i.RIGHT * 3 and main.turn == turn + 1 and dash.ready_in > 0, "Dash jumps 3 tiles, over an enemy (%s)" % player.grid_pos)
+	check(player.coins == 2 and main.log_lines.has("You dash 3 tiles."), "and picks up the coins where you land")
+	clear_enemies(main)
+	var wall: Vector2i = row + Vector2i.RIGHT * 2
+	main.floor_cells.erase(wall)
+	player.place(row)
+	dash.ready_in = 0
+	press(main, dash_key)
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == row + Vector2i.RIGHT, "a wall stops a dash (%s)" % player.grid_pos)
+	player.place(row + Vector2i.RIGHT)
+	dash.ready_in = 0
+	turn = main.turn
+	press(main, dash_key)
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == row + Vector2i.RIGHT and main.turn == turn and dash.ready_in == 0 and main.log_lines.back() == "There's no room to dash that way.", "no room: no dash, no turn (%s)" % main.log_lines.back())
+	main.floor_cells[wall] = true
+	rat = Enemy.new()
+	rat.setup(Enemy.kind_named("Rat"), 1)
+	main._add_enemy(rat, row + Vector2i.RIGHT * 3)
+	player.place(row)
+	press(main, dash_key)
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == row + Vector2i.RIGHT * 2, "you don't land on an enemy (%s)" % player.grid_pos)
+	clear_enemies(main)
+
+	# Bear Trap: set where you stand; the first enemy to step on it is stuck
+	# for 3 turns, and the trap is used up.
+	Cards.apply(player, card("bear_trap"))
+	var trap_key: int = KEY_1 + player.skills.size() - 1
+	var trap: Vector2i = row + Vector2i.RIGHT * 2
+	player.place(trap)
+	turn = main.turn
+	press(main, trap_key)
+	check(main.traps.has(trap) and main.turn == turn + 1, "Bear Trap sets a trap where you stand")
+	player.find_skill("bear_trap").ready_in = 0
+	press(main, trap_key)
+	check(main.turn == turn + 1 and main.log_lines.back() == "There's a trap here already.", "one trap to a tile")
+	player.place(row)
+	rat = Enemy.new()
+	rat.setup(Enemy.kind_named("Rat"), 1)
+	main._add_enemy(rat, trap + Vector2i.RIGHT)
+	press(main, KEY_SPACE)
+	check(rat.grid_pos == trap and rat.held == main.TRAP_TURNS and main.traps.is_empty() and main.log_lines.has("Rat is caught in your bear trap!"), "the Rat steps on it and is caught (%s, held %d)" % [rat.grid_pos, rat.held])
+	player.place(trap + Vector2i.LEFT)  # right next to it
+	player.hp = player.max_hp
+	for i in main.TRAP_TURNS:
+		press(main, KEY_SPACE)
+	check(rat.grid_pos == trap and player.hp == player.max_hp and rat.held == 0 and main.log_lines.has("Rat breaks free of the trap."), "it can't move or attack for 3 turns")
+	press(main, KEY_SPACE)
+	check(player.hp < player.max_hp, "then it's free, and bites")
+	clear_enemies(main)
+	main.traps[trap] = true
+	player.place(trap + Vector2i.LEFT * 2)
+	var bat = Enemy.new()
+	bat.setup(Enemy.kind_named("Bat"), 1)
+	main._add_enemy(bat, trap + Vector2i.RIGHT)
+	press(main, KEY_SPACE)
+	check(bat.grid_pos == trap and bat.held == main.TRAP_TURNS, "a Bat caught on its first move doesn't get its second (%s)" % bat.grid_pos)
+	clear_enemies(main)
+
+	player.card_stacks = saved.stacks
+	player.skills.assign(saved.skills)
+	player.max_hp = saved.max_hp
+	player.hp = player.max_hp
+	player.crit_chance = saved.crit
+	player.berserk = saved.berserk
+	player.thorns = saved.thorns
+	player.armor = saved.armor
+	player.lifesteal = saved.lifesteal
+	player.equip(saved.weapon)
+	player.revives = saved.revives
+	player.coin_magnet = saved.magnet
+	player.regen_every = saved.regen
+	player.kill_heal = saved.kill_heal
+	player.coins = saved.coins

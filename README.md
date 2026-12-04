@@ -42,7 +42,7 @@ To try a change before it's merged, go to **Current Branch → Pull Requests**, 
 - **Raids.** Build a totem in your base and walk into it to call a raid: waves of raiders come in from outside your land and break through your walls to get to you. Beat each wave for coins and materials. Raids never start on their own, and dying in one ends your run. The more raids you call in a run, the harder they get, and the more they pay. See [Raids](#raids).
 - **It's turn-based.** Nothing moves until you do. After each of your actions, every enemy takes its turn.
 - **Attack by walking into an enemy.** With a melee weapon or your fists, that hits for **2× your attack** (the ATK in the bar at the bottom). Holding a bow it's a plain 1× hit, since the bow does its damage by shooting.
-- **Healing.** You heal **1 HP every 10 turns** on your own, and 30% of your max HP every time you take the stairs. Cards like Second Wind, Vampiric Fangs, Bloodlust and Mend heal more.
+- **Healing.** You heal **1 HP every 10 turns** on your own, and 30% of your max HP every time you take the stairs. Cards like Second Wind, Vampiric Fangs, Bloodlust, Mend and Deep Breath heal more.
 - **Clear the floor.** When every enemy on a floor is dead, the **stairs** appear. Step on them to go one depth deeper, and you **heal 30% of your max HP** on the way down. The dungeon never ends. Each depth has 2 more enemies than the last, up to 20, and after that the enemies just keep getting tougher. See [Enemies](#enemies).
 - **Boss floors.** Every 5th depth (5, 10, 15, ...) is a cave with one boss in it, the Cow. See [Boss floors](#boss-floors).
 - **Big floors.** From depth 2, some floors are 4 screens in size, with twice the enemies. The map follows you around, and a minimap shows where you've been. See [Big floors](#big-floors).
@@ -68,7 +68,7 @@ These are the default keys. You can change the keys for moving, waiting and skil
 |---|---|
 | Arrows / WASD | Move. Walk into an enemy to attack it |
 | Space or `.` | Wait one turn |
-| 1, 2, 3 | Use skill 1-3. Break Wall then asks for a direction (a move key) |
+| 1, 2, 3 | Use skill 1-3. Break Wall and Dash then ask for a direction (a move key) |
 | Left mouse click on an enemy | Choose the target for a ranged weapon (doesn't use a turn) |
 | Walk into a tree, rock or ore in your base | Chop the tree for 2 wood, break the rock for 2 stone, or mine the ore for 2 steel |
 | Left mouse click on the build bar in your base | Pick what to build, and what it's made of |
@@ -103,7 +103,7 @@ Press **Options** on the title screen.
 
 Every run starts in your base, and when you die, **R** brings you back there. A [light hook](#light-hook) can also take you there in the middle of a run. It's a calm place with no fog, and the only enemies come with [land you buy](#buying-land), or with a [raid](#raids) you call yourself.
 
-- **Chop trees.** Walk into a tree to chop it down. You get **2 wood**, and the tree leaves open ground. Chopping uses a turn, like an attack. Trees don't grow back. The bar at the bottom shows your wood. [Land you buy](#buying-land) also has rocks to break for stone and ore to mine for steel, the same way.
+- **Chop trees.** Walk into a tree to chop it down. You get **2 wood** (more with the Lumberjack card), and the tree leaves open ground. Chopping uses a turn, like an attack. Trees don't grow back. The bar at the bottom shows your wood. [Land you buy](#buying-land) also has rocks to break for stone and ore to mine for steel, the same way.
 - **Build.** Pick something on the build bar along the bottom of the map, then click the map to build it: walls, gates, spikes and barricades in wood, stone, steel or obsidian, a totem to call raids, another campfire, soil to fill in water, and new spots for where you appear and for the portal. Click what you built to take it down and get it all back. See [Building](#building).
 - **It's saved.** What you built, the trees, rocks and ore you've cleared, your wood and other materials, and your land (with the enemies still on it) stay after you die and after you quit the game. In the browser version on itch.io they're saved in your browser. Private windows and clearing your browsing data lose them. To start your base over, use **Reset base progress** in [Options](#options).
 - **Sit by the campfire.** Walk into it to see your stats, burn cards for wood and buy more land. See [Campfire](#campfire).
@@ -147,7 +147,7 @@ Walls, gates, spikes and barricades come in **wood, stone, steel and obsidian**,
 | **Steel** | Mine ore on land you buy (2 each), or enemies from depth 5 |
 | **Obsidian** | Enemies from depth 10, and every boss |
 
-**Drops.** When an enemy dies, there's a **25%** chance it drops a material on its tile. Walk over it to pick it up. Which material depends on the depth: stone from depth 1, steel from depth 5 and obsidian from depth 10. Stone is the most common, then steel, then obsidian (6 : 3 : 1 once all three can drop). Every boss drops **3 obsidian**. Enemies on your land drop them too, going by the depth their strength comes from.
+**Drops.** When an enemy dies, there's a **25%** chance it drops a material on its tile (more with the Prospector card). Walk over it to pick it up. Which material depends on the depth: stone from depth 1, steel from depth 5 and obsidian from depth 10. Stone is the most common, then steel, then obsidian (6 : 3 : 1 once all three can drop). Every boss drops **3 obsidian**. Enemies on your land drop them too, going by the depth their strength comes from.
 
 **Bring them home.** Materials you pick up in the dungeon aren't yours yet: you **carry** them, and the bar at the bottom shows what you're carrying. Take a [light hook](#light-hook) up to your base and they're yours to build with, and saved. **If you die before that, they're lost** (unless Phoenix Heart brings you back). Materials still lying on the floor when you take the stairs or a light hook are left behind, like coins. The ones you pick up on your own land go straight into your base.
 
@@ -317,13 +317,13 @@ From depth 2, every floor has a 30% chance to be a **big floor**: 60 × 36 tiles
 
 ## Coins and the shop
 
-**Coins.** When an enemy dies it may drop a coin on its tile. Tougher enemies drop them more often (see the *Coin drop* column above). Walk over a coin to pick it up. Coins still on the floor when you take the stairs are left behind, and **when you die you lose all your coins**. With the **Coin Magnet** passive, coins fly straight to your counter instead.
+**Coins.** When an enemy dies it may drop a coin on its tile. Tougher enemies drop them more often (see the *Coin drop* column above), and the Scavenger card adds 10% per copy. Walk over a coin to pick it up. Coins still on the floor when you take the stairs are left behind, and **when you die you lose all your coins**. With the **Coin Magnet** passive, coins fly straight to your counter instead.
 
 **The shopkeeper ($).** From depth 2, when you clear a floor a shopkeeper sometimes appears along with the stairs: 40% of the time, and never 3 floors in a row without one. The shopkeeper always stands in an open spot, so they never block a corridor, and they can't be hurt.
 
 Walk into the shopkeeper to open the shop. It has 3 cards for sale, picked the same way as level-up cards. Buy one with **1-3** or a click, and leave with **Esc**. Browsing doesn't use a turn, and you can come back as long as you're on that floor.
 
-Don't like the cards? Press **R** or click **Reroll** to swap all 3 for new ones, for **5 coins** each time. Sold cards get replaced too.
+Don't like the cards? Press **R** or click **Reroll** to swap all 3 for new ones, for **5 coins** each time. Sold cards get replaced too. With the **Lucky Coin** card, the next reroll is sometimes free, and the button says so.
 
 | Rarity | Price |
 |---|---|
@@ -369,12 +369,14 @@ In the base you can chop trees and build as usual, burn cards you don't want at 
 
 Each level-up offers 3 different cards. How often a card shows up depends on its rarity:
 
-| Rarity | Colour | Chance weight |
-|---|---|---|
-| Common | Grey | 60 |
-| Rare | Blue | 30 |
-| Epic | Purple | 10 |
-| Legendary | Yellow | 3 |
+| Rarity | Colour | Chance weight (each card) | Cards | Share of the cards offered |
+|---|---|---|---|---|
+| Common | Grey | 26 | 16 | about 51% |
+| Rare | Blue | 23 | 13 | about 37% |
+| Epic | Purple | 10 | 8 | about 9% |
+| Legendary | Yellow | 3 | 6 | about 2% |
+
+When you add cards, change the weights in `RARITY_WEIGHTS` (in `scripts/cards.gd`) if you want each rarity to keep its share.
 
 There are three kinds of card: **weapons**, **skills** and **passives**. Once you hold a weapon, a level-up never offers 3 weapons at once, so you're never forced to swap. With your fists, any mix can come up.
 
@@ -414,6 +416,8 @@ Skills go in your skill bar (up to **3**) and are used with keys **1-3**. Using 
 | Whirlwind | Rare | 5 | Hits every enemy around you (8 directions) |
 | Mend | Rare | 10 | Restores 40% of max HP |
 | Stone Skin | Rare | 9 | Blocks all damage for the next 2 enemy turns |
+| Dash | Rare | 5 | Jumps up to 3 tiles in a straight line, over enemies but not walls, to the furthest tile you can land on. Press its key, then a direction (any other key cancels). The gold outlines show where each direction lands you. If there's nowhere to land, nothing happens and no turn passes |
+| Bear Trap | Rare | 6 | Sets a trap where you stand. The first enemy to step on it is stuck for 3 turns: it can't move or attack. Bosses too. A trap you leave behind is gone on the next floor |
 | Chain Lightning | Epic | 6 | Zaps the nearest enemy, then jumps to 2 more nearby |
 | Break Wall | Legendary | 4 | Smashes a wall next to you into floor, making a new path. Press its key, then a direction (any other key cancels). Only the wall around the edge of the map can't break |
 
@@ -430,10 +434,20 @@ Passives are always on. Most can be picked more than once (how many times is in 
 | Thorns (3) | Common | Enemies that hit you in melee take 1 damage |
 | Keen Eye (3) | Common | +15% chance to deal double damage |
 | Quick Study (3) | Common | +25% XP from kills |
+| Scavenger (9) | Common | +10% chance that enemies drop a coin. With all 9, every enemy does |
+| Prospector (8) | Common | +10% chance that enemies drop stone, steel or obsidian (25% without it). With all 8, every enemy does |
+| Lumberjack (3) | Common | +1 wood from every tree you chop in your base |
+| Antidote (1) | Common | Poison lasts half as long, rounded up: a Spider's 3 turns become 2 |
+| Quick Feet (3) | Common | 5% chance to dodge a hit, boss attacks too. A dodged hit does no damage and doesn't poison you |
+| Deep Breath (7) | Common | The stairs heal 10% more of your max HP (30% without it). With all 7, they heal you to full |
+| Thick Skull (no limit) | Common | +3 max HP and heal to full |
+| Bully (no limit) | Common | +2 damage to enemies with less HP than you have right now |
+| Lucky Coin (10) | Common | 10% chance that the shop's next reroll is free. With all 10, every reroll is |
 | Vampiric Fangs (3) | Rare | Heal 1 HP every time you hit |
 | Second Wind (3) | Rare | Regenerate 1 HP every few turns (faster per stack), on top of the 1 HP every 10 turns everyone gets |
 | Iron Skin (3) | Rare | Take 1 less damage from every hit (min 1) |
 | Berserker (2) | Rare | +50% damage while below half HP |
+| Executioner (1) | Rare | Double damage to enemies below 25% of their max HP |
 | Bloodlust (3) | Epic | Heal 3 HP on every kill |
 | Glass Cannon (2) | Epic | +3 attack, but −5 max HP |
 | Coin Magnet (1) | Epic | Coins fly straight to you instead of dropping on the ground |
@@ -453,6 +467,7 @@ All art lives in [`art/`](art/README.md) and is picked up **by file name**. Drop
 - UI: `hud.png` (bottom bar) and `menu_panel.png` (title screen scroll).
 - Coins and the shop: `coin.png` (32×32, drawn at half size on the floor) and `shopkeeper.png` (32×32).
 - Light hook: `light_hook.png` (32×32, drawn on top of the floor). Until it exists, it's a glowing rope with a hook.
+- Bear Trap: `bear_trap.png` (32×32, drawn on top of the floor). Until it exists, it's a ring of steel teeth.
 - Wishing well: `well.png` (32×32, drawn darker once it's dry). Icons on the wish cards: `wish_challenge.png`, `wish_boss_madness.png`, `wish_loud_steps.png`, `wish_bad_omen.png` (32×32). Until they exist, the well is a ring of stones around blue water, and the wish cards have no icon.
 - Bosses: `cow.png` (32×32). Until it exists, the Cow is a white square with a `C`.
 - Your base: `base_floor.png`, `base_wall.png`, `tree.png`, `rock.png`, `ore.png`, `water.png`, `campfire.png`, `portal.png` and `spawn_point.png` (32×32). Until they exist, the base is drawn with plain shapes.
@@ -482,7 +497,7 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/player.gd` | XP, levels and the stats cards change |
 | `scripts/enemy.gd` | Enemy types (`KINDS`), depth scaling, the tougher mix deeper down (`random_kind`) and elites |
 | `scripts/cow.gd` | The Cow boss: its stats, its three big attacks and when it uses them |
-| `scripts/cards.gd` | Every card (`POOL`), offer rules and effects, and undoing a card when it's burned (`remove()`) |
+| `scripts/cards.gd` | Every card (`POOL`), offer rules and effects, the numbers for the passives that count copies (`SCAVENGER`, `PROSPECTOR`, `LUMBERJACK`, `QUICK_FEET`, `DEEP_BREATH`, `THICK_SKULL`, `BULLY`, `LUCKY_COIN`, `EXECUTIONER_BELOW`), and undoing a card when it's burned (`remove()`) |
 | `scripts/level_up_ui.gd` | The 3-card pick screen |
 | `scripts/shop_ui.gd` | The shop screen. Prices are in `PRICES`, the reroll cost in `REROLL_PRICE` |
 | `scripts/wishes.gd` | The wishes at the wishing well (`POOL`) and their numbers: the XP per wish (`REWARD`), the extra HP and attack (`STRENGTH`) and the boss chance on normal floors (`BOSS_CHANCE`). Bad Omen's numbers are heat, in `scripts/raids.gd` |
@@ -490,7 +505,7 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/campfire_ui.gd` | The campfire screen: Stories, burning cards (the wood for each rarity is `BURN_WOOD`) and base upgrades (the map of your land, and buying more) |
 | `scripts/stats.gd` | Your stats over every run (`START` lists them), and saving them |
 | `tools/sim.gd` | Headless bot that plays random turns (smoke test) |
-| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards), that burning any card undoes it, buying land (prices, where you can buy, the map and minimap, the land's enemies following you and going back to their land, saving and killing them, building on it, its rocks and ore), building (every kind and material, what it costs and gives back, gates, spikes, barricades and arrows, campfires, soil, moving the spawn point and the portal, saving), materials (drops, carrying them home, losing them when you die), raids (the totem, where raiders come in, each wave and its reward, breaking walls and gates or walking round them, the campfire and portal during a raid, saving what broke, dying in one), heat (Bad Omen, raids called this run adding up, more waves, raiders and pay, the Cow in the extra waves breaking through a gate), then applies every card and fires every skill on a depth-3 floor |
+| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards), that burning any card undoes it, buying land (prices, where you can buy, the map and minimap, the land's enemies following you and going back to their land, saving and killing them, building on it, its rocks and ore), building (every kind and material, what it costs and gives back, gates, spikes, barricades and arrows, campfires, soil, moving the spawn point and the portal, saving), materials (drops, carrying them home, losing them when you die), raids (the totem, where raiders come in, each wave and its reward, breaking walls and gates or walking round them, the campfire and portal during a raid, saving what broke, dying in one), heat (Bad Omen, raids called this run adding up, more waves, raiders and pay, the Cow in the extra waves breaking through a gate), the newer cards (Scavenger, Prospector, Lumberjack, Antidote, Quick Feet, Deep Breath, Thick Skull, Bully, Lucky Coin, Executioner, Dash and Bear Trap), then applies every card and fires every skill on a depth-3 floor |
 
 **Changing the base:** edit `LAYOUT` in `scripts/base.gd`. The key is at the top of the file. `LAYOUT` is the middle of the land, and the land around it is made at random when it's bought (`make_plot()`). Only what players change is saved (what they built or took down, the trees, rocks and ore they cleared, the water they filled in, where they moved the spawn point and the portal, their wood and materials, and the land they bought with the enemies still on it), so edits to `LAYOUT` reach everyone's base. To start your own base over, use **Reset base progress** in Options.
 **Building:** what you can build is `KINDS` in `scripts/builds.gd`, in the order the build bar shows them, and tiered kinds come in each material in `TIERS`. What building one does is in `_build()` and `_place()` in `scripts/main.gd`, what enemies can't walk through and what arrows can't fly past in `_blocks_enemies()` and `_see_through()`, and how it's drawn until its art exists in `_draw_built()`. What enemies drop is `roll_drop()` in `scripts/builds.gd`.
@@ -501,7 +516,7 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 **Wishing well:** `WELL_CHANCE` and `WELL_FIRST_DEPTH` at the top of `scripts/main.gd` set how often a well appears and from which depth. What each wish does is in `_empower()`, `aggro_range()`, `_madness_bosses()`, `_new_floor()` and `_next_heat()` in `scripts/main.gd`, and the numbers are in `scripts/wishes.gd`.
 **Light hook:** `HOOK_CHANCE` and `HOOK_FIRST_DEPTH` at the top of `scripts/main.gd` set how often a light hook appears and from which depth (a cleared boss floor always gets one). `_hook_up()` takes you up to the base, and `return_depth` is the depth the portal takes you back down to.
 **Adding a boss:** make a script that extends `scripts/enemy.gd`, like `scripts/cow.gd`, with a `boss_turn(game)` function. `main.gd` calls it instead of the normal enemy turn. Tiles you put in its `danger` list are marked on the map (`danger_color`). Spawn it in `_spawn_boss()` in `main.gd`. To have it join raids too, add it to `BOSSES` in `scripts/raids.gd`. It needs a `setup_boss(depth)` function, and when it's a `raider`, its `boss_turn()` should walk with `game._raid_step(self)`, so it comes for you through your walls (see `scripts/cow.gd`).
-**Adding a card:** add an entry to `POOL` in `scripts/cards.gd`. Passives go in `apply()`, and what undoes them (for burning) in `remove()`. Skills go in `_use_skill()` in `main.gd`, and weapons use keys like `atk`, `crit`, `reach`, `ranged`.
+**Adding a card:** add an entry to `POOL` in `scripts/cards.gd`. Passives go in `apply()`, and what undoes them (for burning) in `remove()`. A passive can also just be counted where it matters, with `player.stacks("its_id")`: then burning it needs nothing in `remove()`. Skills go in `_use_skill()` in `main.gd`, and weapons use keys like `atk`, `crit`, `reach`, `ranged`.
 **Stats:** each player's stats are saved in `dungeons_to_the_bottom_stats.json` in Godot's user data folder. To add one, add it to `START` in `scripts/stats.gd`, count it in `scripts/main.gd`, and show it in `_fill_stories()` in `scripts/campfire_ui.gd`.
 
 Run the tests from the project folder:

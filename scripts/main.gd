@@ -47,6 +47,8 @@ const DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector
 const SIGHT := 7
 const FIREBALL_RANGE := 6
 const CHAIN_JUMP_RANGE := 3
+const DASH_RANGE := 3  # Dash jumps up to this many tiles
+const TRAP_TURNS := 3  # turns an enemy is stuck in a Bear Trap
 const DESCEND_HEAL := 0.3  # part of max HP you get back on every trip down the stairs
 const MELEE_MULT := 2  # walking into an enemy hits for 2x your attack, unless you hold a ranged weapon
 const SHOP_CHANCE := 0.4  # chance a cleared floor gets a shopkeeper (from depth 2)
@@ -91,6 +93,7 @@ var coins := {}  # Vector2i -> coins lying on that tile
 var loot := {}  # Vector2i -> the materials lying on that tile, {material: count}
 var shop := NOWHERE  # the shopkeeper's tile, NOWHERE if this floor has none
 var shop_stock: Array = []  # [{card, sold}] for sale on this floor
+var shop_free_reroll := false  # Lucky Coin: the shop's next reroll costs nothing
 var floors_without_shop := 0
 var well := NOWHERE  # the wishing well's tile, NOWHERE if this floor has none
 var well_used := false  # one wish per well
@@ -100,6 +103,8 @@ var hook := NOWHERE  # the light hook's tile, NOWHERE if this floor has none
 var hook_chance := HOOK_CHANCE  # the tests set 0 or 1 to choose
 var return_depth := 0  # in the base during a run: the depth the portal takes you back to (0 when a new run starts)
 var breaking := false  # Break Wall is waiting for a direction
+var dashing := false  # Dash is waiting for a direction
+var traps := {}  # Vector2i -> true for each Bear Trap set on this floor
 var last_step := Vector2i.ZERO  # your move this turn (zero if you didn't move); the Cow aims its charge with it
 var base_props := {}  # in the base: Vector2i -> "tree", "rock", "ore", "water" or "campfire"
 var base_save_path := Base.SAVE_PATH  # where the base is saved (the tests use their own file)
@@ -127,6 +132,7 @@ var _coin_tex: Texture2D
 var _shop_tex: Texture2D
 var _well_tex: Texture2D
 var _hook_tex: Texture2D
+var _trap_tex: Texture2D
 var _hud_layer: CanvasLayer
 var _purse: TextureRect  # HUD coin icon; Coin Magnet coins fly here
 var _purse_label: Label
@@ -168,6 +174,7 @@ func _ready() -> void:
 	_shop_tex = _load_art("shopkeeper")
 	_well_tex = _load_art("well")
 	_hook_tex = _load_art("light_hook")
+	_trap_tex = _load_art("bear_trap")
 	_spawn_tex = _load_art("spawn_point")
 	for prop in Base.PROPS.values():
 		_prop_tex[prop] = _load_art(prop)
@@ -223,10 +230,13 @@ func _new_floor() -> void:
 	_totem_asked = false
 	shop = NOWHERE
 	shop_stock = []
+	shop_free_reroll = false
 	well = NOWHERE
 	well_used = false
 	hook = NOWHERE
 	breaking = false
+	dashing = false
+	traps.clear()
 	seen_cells.clear()
 	base_props.clear()
 	# From depth 2 some normal floors are big. The base never is, and boss
@@ -740,6 +750,9 @@ func _draw() -> void:
 	for c in loot:
 		if seen_cells.has(c):
 			_draw_loot(c)
+	for c in traps:
+		if seen_cells.has(c):
+			_draw_trap(c)
 	# Explored but out of sight: dimmed.
 	for x in range(area.position.x, area.end.x):
 		for y in range(area.position.y, area.end.y):
@@ -757,6 +770,12 @@ func _draw() -> void:
 		for dir in DIRS:
 			var c: Vector2i = player.grid_pos + dir
 			if not floor_cells.has(c) and _can_break(c):
+				draw_rect(Rect2(Vector2(c * TILE) + Vector2(1, 1), Vector2(TILE - 2, TILE - 2)), GOLD, false, 2)
+	if dashing:
+		# Dash: outline where each direction would land you.
+		for dir in DIRS:
+			var c := _dash_target(dir)
+			if c != NOWHERE:
 				draw_rect(Rect2(Vector2(c * TILE) + Vector2(1, 1), Vector2(TILE - 2, TILE - 2)), GOLD, false, 2)
 
 
@@ -922,6 +941,24 @@ func _draw_spawn() -> void:
 		draw_arc(rect.get_center(), 12, 0, TAU, 32, Color(1, 1, 0.85, 0.45), 2)
 
 
+## A Bear Trap you set: art/bear_trap.png if it exists, else open steel jaws.
+func _draw_trap(c: Vector2i) -> void:
+	var rect := Rect2(Vector2(c * TILE), Vector2(TILE, TILE))
+	if _trap_tex:
+		draw_texture_rect(_trap_tex, rect, false)
+		return
+	var mid := rect.get_center()
+	var dark := Color(0.1, 0.1, 0.12)
+	var steel := Color(0.8, 0.82, 0.86)
+	for i in 10:  # teeth pointing in
+		var out := Vector2.from_angle(TAU * i / 10.0)
+		draw_line(mid + out * 12, mid + out * 5, dark, 4)
+		draw_line(mid + out * 12, mid + out * 6, steel, 2)
+	draw_arc(mid, 12, 0, TAU, 32, dark, 4)
+	draw_arc(mid, 12, 0, TAU, 32, steel, 2)
+	draw_circle(mid, 3, Color(0.55, 0.4, 0.25))  # the plate in the middle
+
+
 ## Materials lying on the ground: art/<material>.png at half a tile if it
 ## exists, else a small gem in its colour. Each material on the tile shows,
 ## side by side along its bottom.
@@ -1062,6 +1099,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.keycode == KEY_ESCAPE and breaking:
 		_aim_break_wall(KEY_ESCAPE)
 		return
+	if event.keycode == KEY_ESCAPE and dashing:
+		_aim_dash(KEY_ESCAPE)
+		return
 	if event.keycode == KEY_ESCAPE and state not in [State.LEVEL_UP, State.SHOP, State.PICKER, State.WELL, State.CAMPFIRE]:
 		get_tree().change_scene_to_file("res://scenes/title.tscn")
 		return
@@ -1082,6 +1122,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.echo:
 			return  # a held skill key shouldn't cancel its own aim
 		acted = _aim_break_wall(event.keycode)
+	elif dashing:
+		if event.echo:
+			return
+		acted = _aim_dash(event.keycode)
 	elif Keybinds.MOVES.has(action):
 		acted = _player_step(Keybinds.MOVES[action])
 	elif action == "wait":
@@ -1165,7 +1209,7 @@ func _descend() -> void:
 	_save_stats()
 	_new_floor()
 	var before := player.hp
-	player.heal(ceili(player.max_hp * DESCEND_HEAL))
+	player.heal(ceili(player.max_hp * descend_heal()))
 	var healed := player.hp - before
 	last_step = Vector2i.ZERO
 	if from_base:
@@ -1185,6 +1229,11 @@ func _descend() -> void:
 		_log("Boss Madness: a %s is on this floor too!" % bosses[0].display_name)
 	elif bosses.size() > 1:
 		_log("Boss Madness: %d bosses are on this floor too!" % bosses.size())
+
+
+## The share of your max HP the stairs heal: DESCEND_HEAL, plus Deep Breath.
+func descend_heal() -> float:
+	return minf(1.0, DESCEND_HEAL + Cards.DEEP_BREATH * player.stacks("deep_breath"))
 
 
 # --- Ranged weapons ------------------------------------------------------------
@@ -1286,10 +1335,18 @@ func _run_enemies() -> void:
 	for e in enemies.duplicate():
 		if state == State.DEAD:
 			return
-		if not is_instance_valid(e) or not e.is_alive() or e.tick_rest():
+		if not is_instance_valid(e) or not e.is_alive():
+			continue
+		if e.held > 0:  # stuck in a Bear Trap: this turn is lost
+			e.held -= 1
+			e.queue_redraw()
+			if e.held == 0:
+				_log("%s breaks free of the trap." % e.display_name)
+			continue
+		if e.tick_rest():
 			continue
 		for i in e.actions:
-			if state == State.DEAD or not e.is_alive():
+			if state == State.DEAD or not e.is_alive() or e.held > 0:
 				break
 			_enemy_act(e)
 
@@ -1325,6 +1382,7 @@ func _step_toward(e, target: Vector2i) -> void:
 	if path.size() > 1 and not _enemy_at(path[1]) and path[1] != player.grid_pos:
 		e.move_to(path[1])
 		_spikes(e)
+		_trap(e)
 
 
 ## An enemy that steps onto spikes you built takes their damage.
@@ -1335,6 +1393,18 @@ func _spikes(e) -> void:
 	var dmg: int = Builds.SPIKE_DAMAGE[b.tier]
 	_log("%s steps on the %s for %d." % [e.display_name, Builds.label("spikes", b.tier).to_lower(), dmg])
 	e.take_damage(dmg)
+
+
+## An enemy that steps onto a Bear Trap is stuck in it for TRAP_TURNS turns,
+## and the trap is used up.
+func _trap(e) -> void:
+	if not traps.has(e.grid_pos) or not e.is_alive():
+		return
+	traps.erase(e.grid_pos)
+	e.held = TRAP_TURNS
+	e.queue_redraw()
+	_log("%s is caught in your bear trap!" % e.display_name)
+	queue_redraw()
 
 
 func _check_level_up() -> void:
@@ -1370,7 +1440,7 @@ func _gain_card(card: Dictionary) -> void:
 ## Tougher enemies are more likely to drop a coin, elites always drop one and
 ## a boss drops a pile (see Enemy.coin_drop).
 func _drop_coin(e) -> void:
-	var n: int = e.coin_drop()
+	var n: int = e.coin_drop(Cards.SCAVENGER * player.stacks("scavenger"))
 	if n == 0:
 		return
 	if player.coin_magnet or not floor_cells.has(e.grid_pos):  # a raider outside your land: out of reach, so it's yours
@@ -1397,7 +1467,7 @@ func _pick_up_coins(cell: Vector2i) -> void:
 ## Enemies sometimes drop stone, steel or obsidian, and bosses always drop
 ## obsidian (Builds.roll_drop). It lies on the floor until you walk over it.
 func _drop_loot(e) -> void:
-	var drop := Builds.roll_drop(e.stat_depth, e.has_method("boss_turn"))
+	var drop := Builds.roll_drop(e.stat_depth, e.has_method("boss_turn"), Cards.PROSPECTOR * player.stacks("prospector"))
 	if drop.is_empty():
 		return
 	if not floor_cells.has(e.grid_pos):  # a raider outside your land: out of reach, so it goes straight into your base
@@ -1500,6 +1570,7 @@ func _maybe_spawn_shop() -> void:
 	shop = spots.pick_random()
 	astar.set_point_solid(shop, true)
 	shop_stock = _roll_shop_stock()
+	shop_free_reroll = _lucky_reroll()
 	_log("A shopkeeper ($) is selling cards on this floor!")
 
 
@@ -1515,6 +1586,7 @@ func _good_shop_spot(c: Vector2i) -> bool:
 
 func _open_shop() -> void:
 	state = State.SHOP
+	_shop_ui.free_reroll = shop_free_reroll
 	_shop_ui.open(player, shop_stock)
 
 
@@ -1526,11 +1598,20 @@ func _on_card_bought(card: Dictionary, price: int) -> void:
 
 
 ## Rerolling swaps every card in the shop, sold ones too, for new ones.
+## Lucky Coin cards can make the next one free.
 func _on_shop_rerolled(price: int) -> void:
 	player.coins -= price
 	shop_stock.assign(_roll_shop_stock())  # in place: the shop screen shares this array
-	_log("Rerolled the shop for %d coins." % price)
+	_log("Rerolled the shop for free (Lucky Coin)." if price == 0 else "Rerolled the shop for %d coins." % price)
+	shop_free_reroll = _lucky_reroll()
+	_shop_ui.free_reroll = shop_free_reroll  # the screen redraws its button after this
 	_refresh_hud()
+
+
+## Lucky Coin: whether the shop's next reroll is free.
+func _lucky_reroll() -> bool:
+	var chance := Cards.LUCKY_COIN * player.stacks("lucky_coin")
+	return chance > 0 and randf() < chance
 
 
 func _roll_shop_stock() -> Array:
@@ -1726,6 +1807,57 @@ func _can_break(cell: Vector2i) -> bool:
 	return cell.x > 0 and cell.y > 0 and cell.x < map_w - 1 and cell.y < map_h - 1
 
 
+## Dash, once you've picked a direction: you jump to the furthest tile you
+## can land on, up to DASH_RANGE away, over enemies but not walls. Uses the
+## turn (and the skill) only if you land somewhere.
+func _aim_dash(key: int) -> bool:
+	dashing = false
+	queue_redraw()
+	var dir := Keybinds.direction(key)
+	if dir == Vector2i.ZERO:
+		_log("Dash cancelled.")
+		_refresh_hud()
+		return false
+	var to := _dash_target(dir)
+	if to == NOWHERE:
+		_log("There's no room to dash that way.")
+		_refresh_hud()
+		return false
+	var s: Dictionary = player.find_skill("dash")
+	s.ready_in = s.cooldown + 1
+	_log("You dash %s." % Stats.count(_dist(player.grid_pos, to), "tile"))
+	player.move_to(to)
+	last_step = dir
+	_pick_up_coins(to)
+	_pick_up_loot(to)
+	if to == stairs:
+		_descend()
+	elif to == hook:
+		_hook_up()
+	return true
+
+
+## Where a dash `dir` would land: the furthest tile you can stand on within
+## DASH_RANGE, or NOWHERE. Walls stop it, enemies don't.
+func _dash_target(dir: Vector2i) -> Vector2i:
+	var best := NOWHERE
+	for i in range(1, DASH_RANGE + 1):
+		var c := player.grid_pos + dir * i
+		if not floor_cells.has(c):
+			break
+		if _can_land(c):
+			best = c
+	return best
+
+
+## A tile you can land on with Dash: open floor with no enemy, shopkeeper or
+## well on it, and not the portal during a raid.
+func _can_land(c: Vector2i) -> bool:
+	if not floor_cells.has(c) or _enemy_at(c) or c == shop or c == well:
+		return false
+	return not (c == stairs and in_base() and raid_wave > 0)
+
+
 ## A few bits of stone that burst out of a smashed wall (or wood chips, in
 ## another colour).
 func _rubble(cell: Vector2i, col := Color(0.55, 0.5, 0.45)) -> void:
@@ -1817,7 +1949,7 @@ func _add_material(m: String, n: int) -> void:
 ## A left click in the base (see _build_action). No turn passes, except in
 ## a raid. Returns true if the map changed.
 func _build_at(cell: Vector2i) -> bool:
-	if state != State.PLAYER_TURN or breaking:
+	if state != State.PLAYER_TURN or breaking or dashing:
 		return false
 	var action := _build_action(cell)
 	if action == "remove":
@@ -1909,6 +2041,8 @@ func _gather(cell: Vector2i, dir: Vector2i) -> void:
 	var prop: String = base_props[cell]
 	var m: String = Base.YIELDS[prop][0]
 	var n: int = Base.YIELDS[prop][1]
+	if prop == "tree":
+		n += Cards.LUMBERJACK * player.stacks("lumberjack")
 	base_props.erase(cell)
 	floor_cells[cell] = true
 	_cell_changed(cell)
@@ -2117,6 +2251,7 @@ func _raid_step(e) -> void:
 	elif next != player.grid_pos and _enemy_at(next) == null:
 		e.move_to(next)
 		_spikes(e)
+		_trap(e)
 
 
 ## A raider hits what you built at `c` (a wall, gate, barricade, totem or
@@ -2298,17 +2433,19 @@ func _save_stats() -> void:
 
 ## `ranged` attacks skip the lunge animation and don't trigger Thorns.
 func _attack(attacker, defender, ranged := false) -> void:
-	_hit(attacker, defender, attacker.attack, "shot" if ranged else "hit")
+	var dodged: bool = not _hit(attacker, defender, attacker.attack, "shot" if ranged else "hit") and defender == player and player.shield_turns == 0
 	if not ranged:
 		attacker.bump(defender.grid_pos - attacker.grid_pos)
 	if attacker == player and player.lifesteal > 0:
 		player.heal(player.lifesteal)
-	if defender == player and attacker != player and attacker.poison > 0 and player.shield_turns == 0 and player.is_alive():
+	if defender == player and attacker != player and attacker.poison > 0 and player.shield_turns == 0 and not dodged and player.is_alive():
 		if player.poison_turns == 0:
 			_log("You are poisoned!")
 		player.poison_turns = attacker.poison
+		if player.stacks("antidote") > 0:
+			player.poison_turns = ceili(attacker.poison / 2.0)
 		player.queue_redraw()
-	if defender == player and player.thorns > 0 and not ranged and attacker.is_alive():
+	if defender == player and player.thorns > 0 and not ranged and not dodged and attacker.is_alive():
 		_log("Thorns hit %s for %d." % [attacker.display_name, player.thorns])
 		attacker.take_damage(player.thorns)
 
@@ -2347,27 +2484,43 @@ func _player_attack(target, dir: Vector2i) -> void:
 	player.bump(dir)
 
 
-## Applies crits/Berserker (player attacking) or Iron Skin/Stone Skin (player
-## defending), then deals the damage. Shared by attacks and skills.
-func _hit(attacker, defender, base: int, verb: String) -> void:
+## Applies crits, Berserker, Executioner and Bully (player attacking) or
+## Stone Skin, Quick Feet and Iron Skin (player defending), then deals the
+## damage. Shared by attacks and skills. Returns false if no damage was done
+## (blocked or dodged).
+func _hit(attacker, defender, base: int, verb: String) -> bool:
 	var dmg := base
 	var note := ""
 	if attacker == player:
+		var tags := []
 		if randf() < player.crit_chance:
 			dmg *= 2
-			note = " (crit!)"
+			tags.append("crit")
 		if player.berserk > 0 and player.hp * 2 < player.max_hp:
 			dmg = int(dmg * (1.0 + player.berserk))
+		if player.stacks("executioner") > 0 and defender.hp < defender.max_hp * Cards.EXECUTIONER_BELOW:
+			dmg *= 2
+			tags.append("executed")
+		if defender.hp < player.hp:
+			dmg += Cards.BULLY * player.stacks("bully")
+		if not tags.is_empty():
+			note = " (%s!)" % ", ".join(tags)
 	if defender == player:
 		if player.shield_turns > 0:
 			_log("Stone Skin blocks %s." % attacker.display_name)
 			player.popup("block", Color(0.6, 0.85, 1))
-			return
+			return false
+		var dodge := Cards.QUICK_FEET * player.stacks("quick_feet")
+		if dodge > 0 and randf() < dodge:
+			_log("You dodge %s." % attacker.display_name)
+			player.popup("dodge", Color(0.75, 0.95, 1))
+			return false
 		dmg = max(1, dmg - player.armor)
 	_log("%s %s %s for %d%s." % [attacker.display_name, verb, defender.display_name, dmg, note])
 	if defender == player:
 		_hurt_by = attacker.display_name
 	defender.take_damage(dmg)
+	return true
 
 
 func _use_skill(i: int) -> bool:
@@ -2409,6 +2562,20 @@ func _use_skill(i: int) -> bool:
 			_refresh_hud()
 			queue_redraw()
 			return false  # the turn is used once a wall breaks
+		"dash":
+			dashing = true
+			_log("Dash: press a direction to jump up to %d tiles that way (any other key cancels)." % DASH_RANGE)
+			_refresh_hud()
+			queue_redraw()
+			return false  # the turn is used once you land
+		"bear_trap":
+			if traps.has(player.grid_pos):
+				_log("There's a trap here already.")
+				_refresh_hud()
+				return false
+			traps[player.grid_pos] = true
+			_log("You set a bear trap.")
+			queue_redraw()
 		"chain_lightning":
 			var target = _nearest_enemy(FIREBALL_RANGE)
 			if target == null:
@@ -2465,6 +2632,7 @@ func _on_player_died(_p) -> void:
 		return
 	state = State.DEAD
 	breaking = false
+	dashing = false
 	if player.coins > 0:
 		_log("You lost your %d coin%s." % [player.coins, "s" if player.coins > 1 else ""])
 		player.coins = 0
