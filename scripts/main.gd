@@ -1611,6 +1611,19 @@ func _on_picker_coins(amount: int) -> void:
 	_refresh_hud()
 
 
+## At home they go straight into your base. In the dungeon you carry them,
+## like materials you pick up there.
+func _on_picker_materials(m: String, amount: int) -> void:
+	if in_base():
+		_add_material(m, amount)
+		_save_base()
+	else:
+		carried[m] = carried.get(m, 0) + amount
+	_log("Picked %s." % Builds.amount(m, amount))
+	_refresh_hud()
+	_overlay.queue_redraw()  # the build outline: you may have enough now
+
+
 # --- Break Wall ------------------------------------------------------------------
 
 ## After the Break Wall key, the next key picks the wall: a move key smashes
@@ -2291,6 +2304,7 @@ func _build_hud() -> void:
 	_picker.taken.connect(_on_picker_taken)
 	_picker.wished.connect(_on_picker_wished)
 	_picker.coins_added.connect(_on_picker_coins)
+	_picker.materials_added.connect(_on_picker_materials)
 	_picker.closed.connect(_on_shop_closed)  # same as leaving the shop: back to playing
 	add_child(_picker)
 	_campfire_ui = CampfireUI.new()
