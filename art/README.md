@@ -16,7 +16,7 @@ Anything without a file is drawn as a coloured square with a letter.
 | `shopkeeper.png` | the shopkeeper who sells cards (until it exists, a purple square with a `$`) |
 | `light_hook.png` | the light hook that takes you up to your base in the middle of a run, drawn on top of the floor so transparency works (until it exists, a glowing rope with a hook) |
 | `well.png` | the wishing well, drawn on top of the floor so transparency works, and darker once you've made your wish (until it exists, a ring of stones around blue water) |
-| `wish_challenge.png`, `wish_boss_madness.png`, `wish_loud_steps.png` | icons on the wish cards at the well (32x32, drawn at 2x, like the weapon icons) |
+| `wish_challenge.png`, `wish_boss_madness.png`, `wish_loud_steps.png`, `wish_bad_omen.png` | icons on the wish cards at the well (32x32, drawn at 2x, like the weapon icons) |
 | `base_floor.png`, `base_wall.png` | ground and walls in your base (until they exist, green grass and brown walls) |
 | `tree.png`, `campfire.png` | trees and campfires in your base (the first one and the ones you build), drawn on top of `base_floor.png` (so transparency works) |
 | `rock.png`, `ore.png` | rocks (for stone) and ore (for steel) on land you buy, drawn on top of `base_floor.png` (until they exist, grey boulders, and darker ones with bits of steel in them for ore) |
@@ -28,7 +28,7 @@ Anything without a file is drawn as a coloured square with a letter.
 | `wall_stone.png`, `wall_steel.png`, `wall_obsidian.png` | walls you build (a wooden wall uses `base_wall.png`) |
 | `gate_<material>.png`, `spikes_<material>.png`, `barricade_<material>.png` (`gate_wood.png`, `spikes_obsidian.png`, ...) | gates, spikes and barricades you build, in `wood`, `stone`, `steel` and `obsidian`. Like the walls you build, they're drawn on top of `base_floor.png`, so transparency works (until they exist, simple shapes in the material's colour) |
 | `totem.png` | the totem you build in your base to call raids, drawn on top of `base_floor.png`, so transparency works (until it exists, a carved post with wings, whose eyes glow red during a raid) |
-| `cow.png` | the Cow, the boss of every 5th depth (until it exists, a white square with a `C`). Boss caves use `floor.png`, `wall.png` and `stairs.png` (or the `_1` versions) |
+| `cow.png` | the Cow, the boss of every 5th depth, which also joins raids on your base (until it exists, a white square with a `C`). Boss caves use `floor.png`, `wall.png` and `stairs.png` (or the `_1` versions) |
 | `rat.png`, `bat.png`, `goblin.png`, `archer.png`, `orc.png`, `brute.png`, `wraith.png`, `spider.png`, `knight.png` | enemies (name from `KINDS` in `scripts/enemy.gd`, lowercase) |
 
 The HP bar is drawn over the bottom 5 pixels, so keep important detail above that.

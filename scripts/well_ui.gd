@@ -1,6 +1,6 @@
 extends "res://scripts/level_up_ui.gd"
 ## The wishing well: the wishes from wishes.gd as cards. Make one with a click
-## or keys 1-3, and the well dries up (main.gd counts the wish). Esc or Walk
+## or keys 1-4, and the well dries up (main.gd counts the wish). Esc or Walk
 ## away leaves it for later. Reuses the card look from level_up_ui.gd.
 
 signal wished(wish: Dictionary)
@@ -27,12 +27,10 @@ func _ready() -> void:
 ## `made` is wish id -> times you've made it this run.
 func open(player, made: Dictionary) -> void:
 	_title.text = "Wishing well"
-	var total := 0
-	for n in made.values():
-		total += n
-	_note.text = "Each wish makes this run harder, and kills give %d%% more XP." % roundi(Wishes.REWARD * 100)
+	var total := Wishes.xp_count(made)
+	_note.text = "Each wish makes this run harder, and kills give %d%% more XP. Bad Omen makes raids on your base harder instead, and they pay more." % roundi(Wishes.REWARD * 100)
 	if total > 0:
-		_note.text += "\nSo far you've made %d, for +%d%% XP." % [total, roundi(total * Wishes.REWARD * 100)]
+		_note.text += "\nSo far your wishes give +%d%% XP." % roundi(total * Wishes.REWARD * 100)
 	_cards = Wishes.POOL
 	for child in _row.get_children():
 		_row.remove_child(child)

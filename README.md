@@ -39,7 +39,7 @@ To try a change before it's merged, go to **Current Branch → Pull Requests**, 
 ![Gameplay](docs/game.png)
 
 - **Your base.** Every run starts in your base. Chop down trees for wood, and build walls, gates, spikes and more with the build bar. Sit by the campfire to look back on your runs and to buy more land, which comes with enemies on it. Walk into the portal to go down to depth 1. See [Your base](#your-base), [Building](#building) and [Campfire](#campfire).
-- **Raids.** Build a totem in your base and walk into it to call a raid: waves of raiders come in from outside your land and break through your walls to get to you. Beat each wave for coins and materials. Raids never start on their own, and dying in one ends your run. See [Raids](#raids).
+- **Raids.** Build a totem in your base and walk into it to call a raid: waves of raiders come in from outside your land and break through your walls to get to you. Beat each wave for coins and materials. Raids never start on their own, and dying in one ends your run. The more raids you call in a run, the harder they get, and the more they pay. See [Raids](#raids).
 - **It's turn-based.** Nothing moves until you do. After each of your actions, every enemy takes its turn.
 - **Attack by walking into an enemy.** With a melee weapon or your fists, that hits for **2× your attack** (the ATK in the bar at the bottom). Holding a bow it's a plain 1× hit, since the bow does its damage by shooting.
 - **Healing.** You heal **1 HP every 10 turns** on your own, and 30% of your max HP every time you take the stairs. Cards like Second Wind, Vampiric Fangs, Bloodlust and Mend heal more.
@@ -48,13 +48,13 @@ To try a change before it's merged, go to **Current Branch → Pull Requests**, 
 - **Big floors.** From depth 2, some floors are 4 screens in size, with twice the enemies. The map follows you around, and a minimap shows where you've been. See [Big floors](#big-floors).
 - **Coins and the shop.** Enemies sometimes drop coins. Spend them at the shopkeeper, who shows up on some floors. See [Coins and the shop](#coins-and-the-shop).
 - **Materials.** Enemies sometimes drop stone, steel or obsidian to build with. You carry them until a light hook takes you home, and lose them if you die first. See [Materials](#materials).
-- **Wishing well.** From depth 2, a wishing well sometimes shows up when you clear a floor. A wish makes the rest of the run harder, and kills give more XP. See [Wishing well](#wishing-well).
+- **Wishing well.** From depth 2, a wishing well sometimes shows up when you clear a floor. A wish makes the rest of the run harder, and kills give more XP. Bad Omen makes raids harder instead. See [Wishing well](#wishing-well).
 - **Light hook.** From depth 2, a light hook sometimes shows up when you clear a floor, and always on a boss floor. Step on it to go up to your base in the middle of a run, then take the portal back down. See [Light hook](#light-hook).
 - **Fog of war.** You see 7 tiles around you, and walls block your view. Places you've already seen stay on the map, darker.
 - **Level up.** Kills give XP. Each level-up pauses the game and offers **3 cards**, and you pick one. Each level needs a bit more XP than the last.
 - **Dying.** The run is over, and your coins and the materials you're carrying are lost. Press **R** to go back to your base and start a new run, or **Esc** to go back to the menu.
 
-The bar at the bottom shows depth, turn, HP, attack, level, XP, enemies left, your weapon, skills, passives, your wishes (once you've made one) and the last few combat messages. In the dungeon it also shows the materials you're carrying. In your base it shows your wood (and your stone, steel and obsidian, once you have some) instead of the depth and turn, and the enemies left on your land, if there are any. During a raid it shows the wave and how many raiders are left, or how many turns until the next wave. Your coins are in its top-right corner.
+The bar at the bottom shows depth, turn, HP, attack, level, XP, enemies left, your weapon, skills, passives, your wishes (once you've made one) and the last few combat messages. In the dungeon it also shows the materials you're carrying. In your base it shows your wood (and your stone, steel and obsidian, once you have some) instead of the depth and turn, and the enemies left on your land, if there are any. During a raid it shows the wave and how many raiders are left, or how many turns until the next wave, and the raid's [heat](#heat) if it has any. Your coins are in its top-right corner.
 
 You start with **20 HP** and **3 attack**.
 
@@ -74,7 +74,7 @@ These are the default keys. You can change the keys for moving, waiting and skil
 | Left mouse click on the build bar in your base | Pick what to build, and what it's made of |
 | Left mouse click on the map in your base | Build what's picked on the build bar, or take down what you built and get it all back (doesn't use a turn, except during a raid) |
 | Right mouse click on the map in your base | Take down what you built, whatever is picked (doesn't use a turn, except during a raid) |
-| 1, 2, 3 or click | Pick a card on the level-up screen, buy one in the shop, or make a wish at the well |
+| 1, 2, 3, 4 or click | Pick a card on the level-up screen, buy one in the shop (1-3), or make a wish at the well (1-4) |
 | Walk into the shopkeeper | Open the shop (doesn't use a turn) |
 | Walk into the wishing well | See the wishes (doesn't use a turn) |
 | Walk into the campfire in your base | Sit by the fire: your stats, and burning cards for wood (doesn't use a turn) |
@@ -92,7 +92,7 @@ These are the default keys. You can change the keys for moving, waiting and skil
 Press **Options** on the title screen.
 
 - **Change a key.** Click a key, then press the new key for it. Each action can have two keys, and **Backspace** clears one. A key only does one thing, so if it was already in use, it moves over and the screen says where from. **Default keys** puts every key back. Your keys are saved, so they stay after you quit.
-- **Keys you can't change:** Esc, R (after dying and in the shop) and 1, 2, 3 on the level-up, shop and wishing well screens.
+- **Keys you can't change:** Esc, R (after dying and in the shop) and the number keys that pick a card: 1, 2, 3 on the level-up and shop screens, and 1-4 at the wishing well.
 - **Reset base progress.** Starts your base over: everything you built, the trees, rocks and ore you cleared, your wood, stone, steel and obsidian, and the land you bought are gone, and the base is back to how it was on your first run. It asks first, and its **Yes** button only works after a 5-second countdown, so you have time to think it over. Your keys stay as they are.
 
 ---
@@ -159,11 +159,11 @@ Walls, gates, spikes and barricades come in **wood, stone, steel and obsidian**,
 
 Build a **totem** (10 wood) and walk into it to call a raid on your base. Raids never start on their own. The first time you walk into the totem it tells you what's coming, and walking into it again starts the raid. That doesn't use a turn.
 
-- **Three waves:** 3 raiders, then 5, then 7. They're as strong as the enemies on the depth that matches your level when the raid starts (at level 4, the ones on depth 4), and from level 9 some are elites.
+- **Three waves:** 3 raiders, then 5, then 7, or more with [heat](#heat). They're as strong as the enemies on the depth that matches your level when the raid starts (at level 4, the ones on depth 4), and from level 9 some are elites.
 - **They come from outside.** Raiders come in from just outside your land, at least 12 steps away from you when there's room. Once your land is more than one screen, the minimap shows them as red dots, and the ones still outside your land at the edge of the map.
 - **They know where you are,** and come straight for you. They break what's in their way: walls, gates, barricades, totems, campfires you built and the base's own walls. Or they walk round it, when that's quicker: they break a wooden wall rather than walk 7 steps round it, but walk a long way round an obsidian one. They can't get through trees, rocks, ore or water, and they walk over spikes (which hurt them). Archers only shoot once they're on your land.
 - **What they break is gone,** and so is what it was made of. A wall that's been hit shows how much it has left.
-- **Beating a wave** gives **coins** (5 for wave 1, 10 for wave 2, 15 for wave 3) and **materials** (2, 4 and 6 of them, the way enemies drop them on the raid's depth: stone, then steel from level 5 and obsidian from level 10). They go straight into your base. The next wave comes **5 turns** later, so you have time to patch things up.
+- **Beating a wave** gives **coins** (5 for wave 1, 10 for wave 2, 15 for wave 3, and so on) and **materials** (2, 4, 6 and so on, the way enemies drop them on the raid's depth: stone, then steel from level 5 and obsidian from level 10), and more with heat. They go straight into your base. The next wave comes **5 turns** later, so you have time to patch things up.
 - **After the last wave,** your walls are patched up: anything that was hit but not broken is as good as new. Stories at the campfire counts the raids you've held off.
 - **During a raid,** building and taking things down use a turn, and the campfire and the portal don't work. Raiders killed outside your land give you their coins and materials straight away.
 - **Dying in a raid ends your run,** like any other death. What the raid broke stays broken.
@@ -177,6 +177,32 @@ How much it takes to break each thing:
 | **Totem**, **campfire** | 20 | | | |
 
 The base's own walls are wooden walls (20). Spikes, trees, rocks, ore, water and the base's first campfire can't be broken. Each hit takes off as much as the raider's attack.
+
+### Heat
+
+![A raid at heat 1: wave 4 of 4 coming in from outside the land with the Cow among them, a goblin on the spikes by the steel gate, and the bar showing "Raid: wave 4/4, 11 left, heat 1"](docs/raid-heat.png)
+
+Every raid you call in a run makes the next one harder, and so does the [Bad Omen](#wishing-well) wish. That's the raid's **heat**: the Bad Omens you've made this run, plus the raids you've already called this run. The totem tells you the heat before you start, and the bar shows it during the raid. Heat has no cap, so calling raid after raid with a few Bad Omens gets wild, and you can't farm easy raids to get strong before you go down to depth 1. It starts over with every run. Each point of heat brings:
+
+- **1 more wave,** and every wave after the 3rd has a [raid boss](#raid-bosses) in it.
+- **1 more raider** in every wave.
+- **+25% HP and attack** for every raider, raid bosses too.
+- **25% more coins and materials** for beating each wave.
+
+| Heat | Waves | Raiders in each wave | Raid bosses | Raiders' HP and attack | Coins for beating every wave |
+|---|---|---|---|---|---|
+| 0 | 3 | 3, 5, 7 | none | as usual | 30 |
+| 1 | 4 | 4, 6, 8, 10 | 1 | +25% | 63 |
+| 3 | 6 | 6, 8, 10, 12, 14, 16 | 3 | +75% | 185 |
+| 6 | 9 | 9, 11, 13, ... 25 | 6 | +150% | 565 |
+
+### Raid bosses
+
+A boss comes in each wave after the 3rd, so only when the raid has heat. For now the only raid boss is [the Cow](#the-cow). New bosses can join raids too.
+
+- **It's tough.** A raid Cow is as strong as the Cow on depth 5, or on the depth that matches your level if that's deeper, and heat makes it tougher still.
+- **It comes for you like a raider.** It knows where you are, and breaks the walls and gates in its way. It still only walks every other turn, and still uses its big attacks. Its charge stops at walls, gates and barricades.
+- **The bar counts it** with the raiders left, and the wave isn't beaten until it's dead. Like on a boss floor, it drops 5 coins and 3 obsidian, and Stories counts it as a boss beaten.
 
 ---
 
@@ -310,17 +336,20 @@ Don't like the cards? Press **R** or click **Reroll** to swap all 3 for new ones
 
 ## Wishing well
 
-![The wishing well's 3 wishes](docs/wishing-well.png)
+![The wishing well's 4 wishes: Challenge, Boss Madness, Loud Steps and Bad Omen](docs/wishing-well.png)
 
 From depth 2, when you clear a floor a **wishing well** sometimes appears along with the stairs: 25% of the time. Like the shopkeeper, it stands in an open spot and can't be hurt. Walk into it to see the wishes. Looking doesn't use a turn, and neither does making a wish. Each well grants **one wish** and then runs dry. You can walk away with **Esc** and come back while you're on that floor.
 
 A wish makes the **rest of the run harder**, from the next floor on. In return, **every wish makes kills give 25% more XP** (2 wishes: +50%, and so on). Wishes **stack**: you can make the same wish again at the next well, and its effect adds up. They last until you die. The bar at the bottom lists the wishes you've made.
+
+**Bad Omen** is the odd one out: it makes [raids](#heat) on your base harder instead, and they pay more. It gives no XP, and like every wish it only lasts for the run.
 
 | Wish | What each one does |
 |---|---|
 | **Challenge** | Every enemy gets **+25% HP and attack** (2 wishes: +50%, and so on) |
 | **Boss Madness** | Bosses can show up on **normal floors**, along with the other enemies: a 25% chance per wish, so with 4 wishes there's one on every floor. **Boss caves are big** (4 screens, like [big floors](#big-floors)) and get **1 more boss** per wish. Bosses get **+25% HP and attack**, on top of Challenge |
 | **Loud Steps** | Enemies notice you from **7 tiles further away**: 14 tiles after one wish (twice as far), 21 after two, and so on. Bosses too |
+| **Bad Omen** | Raids get **1 more point of [heat](#heat)**: 1 more wave, 1 more raider in every wave, **+25% HP and attack** for raiders, a **raid boss** in each wave after the 3rd, and **25% more coins and materials**. It adds up with the raids you've already called this run. No XP |
 
 ---
 
@@ -424,7 +453,7 @@ All art lives in [`art/`](art/README.md) and is picked up **by file name**. Drop
 - UI: `hud.png` (bottom bar) and `menu_panel.png` (title screen scroll).
 - Coins and the shop: `coin.png` (32×32, drawn at half size on the floor) and `shopkeeper.png` (32×32).
 - Light hook: `light_hook.png` (32×32, drawn on top of the floor). Until it exists, it's a glowing rope with a hook.
-- Wishing well: `well.png` (32×32, drawn darker once it's dry). Icons on the wish cards: `wish_challenge.png`, `wish_boss_madness.png`, `wish_loud_steps.png` (32×32). Until they exist, the well is a ring of stones around blue water, and the wish cards have no icon.
+- Wishing well: `well.png` (32×32, drawn darker once it's dry). Icons on the wish cards: `wish_challenge.png`, `wish_boss_madness.png`, `wish_loud_steps.png`, `wish_bad_omen.png` (32×32). Until they exist, the well is a ring of stones around blue water, and the wish cards have no icon.
 - Bosses: `cow.png` (32×32). Until it exists, the Cow is a white square with a `C`.
 - Your base: `base_floor.png`, `base_wall.png`, `tree.png`, `rock.png`, `ore.png`, `water.png`, `campfire.png`, `portal.png` and `spawn_point.png` (32×32). Until they exist, the base is drawn with plain shapes.
 - Building: the materials, `wood.png`, `stone.png`, `steel.png` and `obsidian.png` (on the build bar, and at half size lying on the floor), and what you build, by kind and material: `wall_stone.png`, `gate_wood.png`, `spikes_obsidian.png`, `barricade_steel.png` and so on (32×32). A wooden wall uses `base_wall.png`. Until they exist, they're drawn with plain shapes in the material's colour. The totem is `totem.png`, and until it exists it's a carved post with wings, whose eyes glow red during a raid.
@@ -448,7 +477,7 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/base.gd` | The base's starting map (`LAYOUT`, one character per tile), what a tree, rock or ore gives (`YIELDS`), the land around it (its prices are `PLOT_PRICES`, its enemies `PLOT_ENEMIES`, its rocks and ore `PLOT_ROCKS` and `PLOT_ORE`, and `make_plot()` makes it), and saving what players change |
 | `scripts/builds.gd` | What you can build (`KINDS`, with what each costs), the materials (`TIERS`), how hard spikes hit (`SPIKE_DAMAGE`), how much it takes a raid to break things (`HP`, and each kind's `hp` share of it), and what enemies drop (`DROP_CHANCE`, `DROP_FROM`, `DROP_WEIGHT`, `BOSS_OBSIDIAN`) |
 | `scripts/build_bar.gd` | The build bar along the bottom of the map in your base |
-| `scripts/raids.gd` | Raids: the waves (`WAVES`), the break between them (`BREAK`), where raiders come in (`ring()`, `SPAWN_DIST`), what beating a wave gives (`reward()`, `COINS`, `MATERIALS`), and how raiders weigh breaking a wall against walking round it (`WALL_STEPS`) |
+| `scripts/raids.gd` | Raids: the waves (`WAVES`, `FIRST_WAVE`, `WAVE_GROWTH`), the break between them (`BREAK`), where raiders come in (`ring()`, `SPAWN_DIST`), what beating a wave gives (`reward()`, `COINS`, `MATERIALS`), how raiders weigh breaking a wall against walking round it (`WALL_STEPS`), what heat does (`heat()`, `HEAT_WAVES`, `HEAT_RAIDERS`, `HEAT_STRENGTH`, `HEAT_REWARD`), and the bosses that join raids (`BOSSES`, `BOSS_MIN_DEPTH`) |
 | `scripts/unit.gd` | Shared grid unit: HP, drawing, damage, movement |
 | `scripts/player.gd` | XP, levels and the stats cards change |
 | `scripts/enemy.gd` | Enemy types (`KINDS`), depth scaling, the tougher mix deeper down (`random_kind`) and elites |
@@ -456,22 +485,22 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/cards.gd` | Every card (`POOL`), offer rules and effects, and undoing a card when it's burned (`remove()`) |
 | `scripts/level_up_ui.gd` | The 3-card pick screen |
 | `scripts/shop_ui.gd` | The shop screen. Prices are in `PRICES`, the reroll cost in `REROLL_PRICE` |
-| `scripts/wishes.gd` | The wishes at the wishing well (`POOL`) and their numbers: the XP per wish (`REWARD`), the extra HP and attack (`STRENGTH`) and the boss chance on normal floors (`BOSS_CHANCE`) |
+| `scripts/wishes.gd` | The wishes at the wishing well (`POOL`) and their numbers: the XP per wish (`REWARD`), the extra HP and attack (`STRENGTH`) and the boss chance on normal floors (`BOSS_CHANCE`). Bad Omen's numbers are heat, in `scripts/raids.gd` |
 | `scripts/well_ui.gd` | The wishing well screen |
 | `scripts/campfire_ui.gd` | The campfire screen: Stories, burning cards (the wood for each rarity is `BURN_WOOD`) and base upgrades (the map of your land, and buying more) |
 | `scripts/stats.gd` | Your stats over every run (`START` lists them), and saving them |
 | `tools/sim.gd` | Headless bot that plays random turns (smoke test) |
-| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards), that burning any card undoes it, buying land (prices, where you can buy, the map and minimap, the land's enemies following you and going back to their land, saving and killing them, building on it, its rocks and ore), building (every kind and material, what it costs and gives back, gates, spikes, barricades and arrows, campfires, soil, moving the spawn point and the portal, saving), materials (drops, carrying them home, losing them when you die), raids (the totem, where raiders come in, each wave and its reward, breaking walls and gates or walking round them, the campfire and portal during a raid, saving what broke, dying in one), then applies every card and fires every skill on a depth-3 floor |
+| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards), that burning any card undoes it, buying land (prices, where you can buy, the map and minimap, the land's enemies following you and going back to their land, saving and killing them, building on it, its rocks and ore), building (every kind and material, what it costs and gives back, gates, spikes, barricades and arrows, campfires, soil, moving the spawn point and the portal, saving), materials (drops, carrying them home, losing them when you die), raids (the totem, where raiders come in, each wave and its reward, breaking walls and gates or walking round them, the campfire and portal during a raid, saving what broke, dying in one), heat (Bad Omen, raids called this run adding up, more waves, raiders and pay, the Cow in the extra waves breaking through a gate), then applies every card and fires every skill on a depth-3 floor |
 
 **Changing the base:** edit `LAYOUT` in `scripts/base.gd`. The key is at the top of the file. `LAYOUT` is the middle of the land, and the land around it is made at random when it's bought (`make_plot()`). Only what players change is saved (what they built or took down, the trees, rocks and ore they cleared, the water they filled in, where they moved the spawn point and the portal, their wood and materials, and the land they bought with the enemies still on it), so edits to `LAYOUT` reach everyone's base. To start your own base over, use **Reset base progress** in Options.
 **Building:** what you can build is `KINDS` in `scripts/builds.gd`, in the order the build bar shows them, and tiered kinds come in each material in `TIERS`. What building one does is in `_build()` and `_place()` in `scripts/main.gd`, what enemies can't walk through and what arrows can't fly past in `_blocks_enemies()` and `_see_through()`, and how it's drawn until its art exists in `_draw_built()`. What enemies drop is `roll_drop()` in `scripts/builds.gd`.
-**Raids:** the numbers are at the top of `scripts/raids.gd`, and how much it takes to break things is `HP` in `scripts/builds.gd`. The raid itself is in the Raids part of `scripts/main.gd`: `_use_totem()` and `_start_raid()` start it, `_spawn_wave()` brings in a wave, `_raider_act()` is a raider's turn (raiders find their way with their own pathfinding, `_raid_astar`, where a wall costs extra steps for the HP it has left, `_raid_cost()`), `_hit_wall()` breaks things, and `_wave_beaten()`, `_raid_tick()` and `_end_raid()` run the waves. Raiders and the raid aren't saved, only what they broke.
+**Raids:** the numbers are at the top of `scripts/raids.gd`, and how much it takes to break things is `HP` in `scripts/builds.gd`. The raid itself is in the Raids part of `scripts/main.gd`: `_use_totem()` and `_start_raid()` start it, `_spawn_wave()` brings in a wave, `_raider_act()` is a raider's turn (raiders find their way with their own pathfinding, `_raid_astar`, where a wall costs extra steps for the HP it has left, `_raid_cost()`), `_hit_wall()` breaks things, and `_wave_beaten()`, `_raid_tick()` and `_end_raid()` run the waves. A raid's heat is set when it starts (`raid_heat`, from `_next_heat()`: the Bad Omen wishes and `raids_called`), and `_heat_up()` makes raiders tougher. Raiders and the raid aren't saved, only what they broke.
 **Keys:** the actions you can change, with their default keys, are `ACTIONS` in `scripts/keybinds.gd`. Each player's keys are saved in `dungeons_to_the_bottom_keys.json` in Godot's user data folder (in Godot: **Project → Open User Data Folder**). To add an action, add it to `ACTIONS` and handle it in `_unhandled_input()` in `scripts/main.gd`.
 **Adding an enemy:** add a line to `KINDS` in `scripts/enemy.gd`. The optional keys are `actions`, `range`, `slow` and `poison`.
 **Big floors:** `BIG_FLOOR_SIZE`, `BIG_FLOOR_CHANCE`, `BIG_FLOOR_FIRST_DEPTH` and `BIG_FLOOR_ENEMIES` at the top of `scripts/main.gd` set how big they are, how often they come, from which depth, and how many more enemies they have.
-**Wishing well:** `WELL_CHANCE` and `WELL_FIRST_DEPTH` at the top of `scripts/main.gd` set how often a well appears and from which depth. What each wish does is in `_empower()`, `aggro_range()`, `_madness_bosses()` and `_new_floor()` in `scripts/main.gd`, and the numbers are in `scripts/wishes.gd`.
+**Wishing well:** `WELL_CHANCE` and `WELL_FIRST_DEPTH` at the top of `scripts/main.gd` set how often a well appears and from which depth. What each wish does is in `_empower()`, `aggro_range()`, `_madness_bosses()`, `_new_floor()` and `_next_heat()` in `scripts/main.gd`, and the numbers are in `scripts/wishes.gd`.
 **Light hook:** `HOOK_CHANCE` and `HOOK_FIRST_DEPTH` at the top of `scripts/main.gd` set how often a light hook appears and from which depth (a cleared boss floor always gets one). `_hook_up()` takes you up to the base, and `return_depth` is the depth the portal takes you back down to.
-**Adding a boss:** make a script that extends `scripts/enemy.gd`, like `scripts/cow.gd`, with a `boss_turn(game)` function. `main.gd` calls it instead of the normal enemy turn. Tiles you put in its `danger` list are marked on the map (`danger_color`). Spawn it in `_spawn_boss()` in `main.gd`.
+**Adding a boss:** make a script that extends `scripts/enemy.gd`, like `scripts/cow.gd`, with a `boss_turn(game)` function. `main.gd` calls it instead of the normal enemy turn. Tiles you put in its `danger` list are marked on the map (`danger_color`). Spawn it in `_spawn_boss()` in `main.gd`. To have it join raids too, add it to `BOSSES` in `scripts/raids.gd`. It needs a `setup_boss(depth)` function, and when it's a `raider`, its `boss_turn()` should walk with `game._raid_step(self)`, so it comes for you through your walls (see `scripts/cow.gd`).
 **Adding a card:** add an entry to `POOL` in `scripts/cards.gd`. Passives go in `apply()`, and what undoes them (for burning) in `remove()`. Skills go in `_use_skill()` in `main.gd`, and weapons use keys like `atk`, `crit`, `reach`, `ranged`.
 **Stats:** each player's stats are saved in `dungeons_to_the_bottom_stats.json` in Godot's user data folder. To add one, add it to `START` in `scripts/stats.gd`, count it in `scripts/main.gd`, and show it in `_fill_stories()` in `scripts/campfire_ui.gd`.
 
