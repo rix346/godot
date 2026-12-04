@@ -1,16 +1,19 @@
 extends "res://scripts/level_up_ui.gd"
 ## Every card in the game in one scrolling grid, then every wish. Click one
 ## (or arrows and Enter) to take it; the grid stays open so you can take more.
-## The coins button adds COINS coins. Esc or Close shuts it. Cards you can't
-## take right now are dimmed, with the reason.
+## The buttons under it add COINS coins, and wood, stone and obsidian
+## (MATERIALS). Esc or Close shuts it. Cards you can't take right now are
+## dimmed, with the reason.
 
 signal taken(card: Dictionary)
 signal wished(wish: Dictionary)
 signal coins_added(amount: int)
+signal materials_added(material: String, amount: int)
 signal closed
 
 const Wishes := preload("res://scripts/wishes.gd")
 const COINS := 100
+const MATERIALS := {wood = 100, stone = 50, obsidian = 10}
 
 const SCALE := 0.8  # cards drawn at 80% of the level-up size
 const COLUMNS := 5
@@ -46,6 +49,10 @@ func _ready() -> void:
 	_coins_button = _flat_button("+%d coins" % COINS)
 	_coins_button.pressed.connect(_add_coins)
 	buttons.add_child(_coins_button)
+	for m in MATERIALS:
+		var b := _flat_button("+%d %s" % [MATERIALS[m], m])
+		b.pressed.connect(_add_material.bind(m))
+		buttons.add_child(b)
 	_close_button = Button.new()
 	_close_button.text = "Close  [Esc]"
 	_close_button.flat = true
@@ -147,6 +154,11 @@ func _restore(i: int, scroll: int) -> void:
 func _add_coins() -> void:
 	if visible:
 		coins_added.emit(COINS)
+
+
+func _add_material(m: String) -> void:
+	if visible:
+		materials_added.emit(m, MATERIALS[m])
 
 
 func _unhandled_input(event: InputEvent) -> void:
