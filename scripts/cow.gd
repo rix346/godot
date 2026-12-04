@@ -8,6 +8,8 @@ extends "res://scripts/enemy.gd"
 ##   turns that area explodes.
 ## It only walks toward you every other turn, so it's easier to get away from.
 ## Its thick hide stops most arrows: bows only do ARROW_DAMAGE of their damage.
+## It also joins raids on your base (raids.gd BOSSES): then it always knows
+## where you are, and breaks walls in its way like the other raiders.
 
 enum Plan { NONE, LINE, DASH, STOMP }
 
@@ -69,7 +71,9 @@ func boss_turn(game) -> void:
 		game._attack(self, player)
 	else:
 		_walk = not _walk
-		if _walk and d <= game.aggro_range():  # Loud Steps wishes make it notice you from further away
+		if _walk and raider:  # in a raid: straight for you, through your walls
+			game._raid_step(self)
+		elif _walk and d <= game.aggro_range():  # Loud Steps wishes make it notice you from further away
 			game._step_toward(self, player.grid_pos)
 
 
@@ -128,11 +132,11 @@ func _set_plan(new_plan: Plan, turns: int, col: Color) -> void:
 
 
 ## The straight run from the Cow to `aim`, or empty if a wall or another enemy
-## is in the way.
+## is in the way (in your base, a gate too).
 func _charge_path(game, aim: Vector2i) -> Array[Vector2i]:
 	var path := walk_line(grid_pos, aim)
 	for c in path:
-		if not game.floor_cells.has(c) or game._enemy_at(c):
+		if game._blocks_enemies(c) or game._enemy_at(c):
 			path.clear()
 			break
 	return path
@@ -166,7 +170,7 @@ func _charge(game) -> void:
 		if c == player.grid_pos:
 			rammed = true
 			break
-		if not game.floor_cells.has(c) or game._enemy_at(c):
+		if game._blocks_enemies(c) or game._enemy_at(c):
 			break
 		grid_pos = c
 	var tw := _new_motion()

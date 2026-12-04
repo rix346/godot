@@ -3,7 +3,7 @@ extends RefCounted
 ## to SLOTS keys, and a key does only one thing. While the game runs they live
 ## in Godot's InputMap, and every change is saved to `save_path`, so they stay
 ## after you quit. Esc can't be changed, and neither can R (after dying and in
-## the shop) or 1-3 on the card screens.
+## the shop) or the number keys that pick a card (1-3, and 1-4 at the well).
 
 const SAVE_PATH := "user://dungeons_to_the_bottom_keys.json"  # every itch.io browser game shares one storage, so the name has to be unique
 const SLOTS := 2  # keys per action

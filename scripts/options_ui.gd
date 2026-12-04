@@ -57,7 +57,7 @@ func _ready() -> void:
 			grid.add_child(b)
 			row.append(b)
 		_slots.append(row)
-	box.add_child(_wrapped("Esc, R (after dying and in the shop) and 1-3 on the card screens can't be changed.", 13, FADED))
+	box.add_child(_wrapped("Esc, R (after dying and in the shop) and the number keys that pick a card can't be changed.", 13, FADED))
 
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER

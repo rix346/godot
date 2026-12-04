@@ -106,6 +106,7 @@ func _initialize():
 	check_land_rules(main)
 	check_building_rules(main)
 	check_raid_rules(main)
+	check_raid_heat(main)
 
 	main.depth = 3
 	main._new_floor()
@@ -771,7 +772,15 @@ func check_well_rules(main) -> void:
 	main._well_ui.open(player, main.wishes)
 	var shown := texts(main._well_ui)
 	check(shown.any(func(t): return t.ends_with("(made x1)")), "the next well shows the wishes you've made")
-	check(shown.any(func(t): return t.contains("So far you've made 1, for +25% XP.")), "the well says how much XP your wishes add")
+	check(shown.any(func(t): return t.contains("So far your wishes give +25% XP.")), "the well says how much XP your wishes add")
+	main._well_ui._close()
+	main._well_ui.open(player, {challenge = 1, bad_omen = 2})
+	shown = texts(main._well_ui)
+	check(shown.any(func(t): return t.contains("So far your wishes give +25% XP.")), "Bad Omens add no XP at the well")
+	main._well_ui._close()
+	main._well_ui.open(player, {bad_omen = 1})
+	shown = texts(main._well_ui)
+	check(not shown.any(func(t): return t.contains("So far")), "Bad Omens alone give no XP to show")
 	main._well_ui._close()
 
 	# Challenge: +25% HP and attack per wish for every enemy on later floors.
@@ -2166,13 +2175,13 @@ func check_raid_rules(main) -> void:
 	press(main, KEY_RIGHT)
 	check(main.raid_wave == 1 and main.turn == turn_before and main.raid_strength == player.level, "walking into it again calls a raid, with no turn used")
 	var raiders: Array = main.enemies.filter(func(e): return e.raider)
-	check(raiders.size() == Raids.WAVES[0] and raiders.all(func(e): return Base.tile(e.grid_pos, main.land) == "" and main._raid_ring.has(e.grid_pos)), "wave 1 is %d raiders, just outside your land (%s)" % [Raids.WAVES[0], raiders.map(func(e): return e.grid_pos)])
+	check(raiders.size() == Raids.wave_size(1, 0) and raiders.all(func(e): return Base.tile(e.grid_pos, main.land) == "" and main._raid_ring.has(e.grid_pos)), "wave 1 is %d raiders, just outside your land (%s)" % [Raids.wave_size(1, 0), raiders.map(func(e): return e.grid_pos)])
 	main._update_fov()  # as after a turn: they show outside your land too
 	check(raiders.all(func(e): return main._dist(e.grid_pos, player.grid_pos) >= Raids.SPAWN_DIST and e.stat_depth == player.level and e.visible), "far from you, as strong as on the depth of your level, and shown")
 	check(main.log_lines.back() == "The totem roars! Wave 1 of 3: 3 raiders are coming from outside your land.", "the log says so (%s)" % main.log_lines.back())
 	check(hud_line(main).contains("   Raid: wave 1/3, 3 left"), "and the bar (%s)" % hud_line(main))
 	press(main, KEY_RIGHT)
-	check(main.log_lines.back() == "The raid is already on." and main.enemies.size() == Raids.WAVES[0], "the totem calls one raid at a time")
+	check(main.log_lines.back() == "The raid is already on." and main.enemies.size() == Raids.wave_size(1, 0), "the totem calls one raid at a time")
 	main._save_base()
 	check(Base.load_changes(main.base_save_path).enemies.is_empty(), "raiders aren't saved with your base")
 	var stood: Vector2i = player.grid_pos
@@ -2184,7 +2193,7 @@ func check_raid_rules(main) -> void:
 		var had: int = main.enemies.size()
 		main._spawn_wave()
 		more.append_array(main.enemies.slice(had))
-	check(more.size() == 10 * Raids.WAVES[0] and more.all(func(e): return main._dist(e.grid_pos, player.grid_pos) >= Raids.SPAWN_DIST), "they come in at least %d steps away, even when you're by the edge" % Raids.SPAWN_DIST)
+	check(more.size() == 10 * Raids.wave_size(1, 0) and more.all(func(e): return main._dist(e.grid_pos, player.grid_pos) >= Raids.SPAWN_DIST), "they come in at least %d steps away, even when you're by the edge" % Raids.SPAWN_DIST)
 	check(more.any(func(e): return e.elite), "and from level 9 some are elites")
 	for e in more:
 		main.enemies.erase(e)
@@ -2210,10 +2219,13 @@ func check_raid_rules(main) -> void:
 
 	# No campfire and no portal in a raid, and building takes a turn.
 	var fire := first_fire
+	var portal: Vector2i = main.stairs
+	for e in main.enemies:  # none in the way of these checks
+		if e.grid_pos in [fire + Vector2i.LEFT, portal, portal + Vector2i.LEFT]:
+			e.place(Vector2i(main.W, row))
 	player.place(fire + Vector2i.LEFT)
 	press(main, KEY_RIGHT)
 	check(main.state == main.State.PLAYER_TURN and not main._campfire_ui.visible and main.log_lines.back() == "No time to sit by the fire: it's a raid!", "no sitting by the fire in a raid")
-	var portal: Vector2i = main.stairs
 	player.place(portal + Vector2i.LEFT)
 	press(main, KEY_RIGHT)
 	check(main.depth == 0 and player.grid_pos == portal + Vector2i.LEFT and main.log_lines.back() == "The portal won't open during a raid.", "and no going down the portal")
@@ -2254,18 +2266,18 @@ func check_raid_rules(main) -> void:
 	check(main.raid_wave == 1 and main.enemies.is_empty() and hud_line(main).contains("   Raid: wave 2/3 in 1 turn   "), "nobody comes during the break (%s)" % hud_line(main))
 	press(main, KEY_SPACE)
 	raiders = main.enemies.filter(func(e): return e.raider)
-	check(main.raid_wave == 2 and main.raid_break == 0 and raiders.size() == Raids.WAVES[1] and main.log_lines.back() == "Wave 2 of 3: 5 raiders are coming!", "then wave 2 comes: %d raiders (%s)" % [Raids.WAVES[1], main.log_lines.back()])
+	check(main.raid_wave == 2 and main.raid_break == 0 and raiders.size() == Raids.wave_size(2, 0) and main.log_lines.back() == "Wave 2 of 3: 5 raiders are coming!", "then wave 2 comes: %d raiders (%s)" % [Raids.wave_size(2, 0), main.log_lines.back()])
 	kill_raiders(main)
 	check(main.log_lines.back().begins_with("Wave 2 beaten! +10 coins and ") and prize_count(main.log_lines.back()) == 2 * Raids.MATERIALS, "wave 2 gives %d materials (%s)" % [2 * Raids.MATERIALS, main.log_lines.back()])
 	for i in Raids.BREAK + 1:
 		press(main, KEY_SPACE)
-	check(main.raid_wave == 3 and main.enemies.size() == Raids.WAVES[2], "and wave 3: %d raiders" % Raids.WAVES[2])
+	check(main.raid_wave == 3 and main.enemies.size() == Raids.wave_size(3, 0), "and wave 3: %d raiders" % Raids.wave_size(3, 0))
 	coins = player.coins
 	var held: int = main.stats.raids
 	main.wall_damage[house_wall] = 7
 	kill_raiders(main)
 	var paid: int = player.coins - coins  # the raid's coins, and the raiders' own (killed outside your land, they're yours)
-	check(main.raid_wave == 0 and paid >= 3 * Raids.COINS and paid <= 3 * Raids.COINS + Raids.WAVES[2] and main.wall_damage.is_empty() and main.stats.raids == held + 1, "beating the last wave ends the raid, pays %d coins and patches the walls up (%d)" % [3 * Raids.COINS, paid])
+	check(main.raid_wave == 0 and paid >= 3 * Raids.COINS and paid <= 3 * Raids.COINS + Raids.wave_size(3, 0) and main.wall_damage.is_empty() and main.stats.raids == held + 1, "beating the last wave ends the raid, pays %d coins and patches the walls up (%d)" % [3 * Raids.COINS, paid])
 	check(main.log_lines.back().begins_with("You held off the raid! +15 coins and ") and main.log_lines.back().ends_with(". Your walls are patched up."), "the log says so (%s)" % main.log_lines.back())
 	check(prize_count(main.log_lines.back()) == 3 * Raids.MATERIALS, "wave 3 gives %d materials" % (3 * Raids.MATERIALS))
 	check(Stats.load_saved().raids == held + 1, "Stories counts the raids you held off")
@@ -2371,6 +2383,152 @@ func check_raid_rules(main) -> void:
 	main._new_floor()
 	check(main.raid_wave == 0 and main.enemies.is_empty() and main.wall_damage.is_empty(), "back home, the raid is gone")
 
+	DirAccess.remove_absolute(main.base_save_path)
+	main._new_floor()
+	bar.pick_kind("wall")
+	bar.pick_tier("wood")
+	player.xp_to_next = xp_to_next
+	player.thorns = thorns
+	main.wood = 0
+
+
+## Heat: Bad Omen wishes and the raids already called this run make a raid
+## harder, with more waves, more and tougher raiders and a Cow in every wave
+## after the 3rd, and make it pay more. Bad Omen gives no XP.
+func check_raid_heat(main) -> void:
+	var player = main.player
+	var bar = main._build_bar
+	DirAccess.remove_absolute(main.base_save_path)
+	main.state = main.State.PLAYER_TURN
+	main.depth = 0
+	main.return_depth = 0
+	player.pending_levels = 0
+	var xp_to_next: int = player.xp_to_next
+	player.xp_to_next = 1000000  # no level-up screens in the way
+	var thorns: int = player.thorns
+	player.thorns = 0  # raiders only die when these checks say
+	player.revives = 0
+	player.poison_turns = 0
+	player.equip({})
+	player.hp = player.max_hp
+	var wishes: Dictionary = main.wishes.duplicate()
+	main.wishes.clear()
+	main.raids_called = 0
+	main._new_floor()
+	clear_enemies(main)
+	var row := 10  # open ground from x = 1 to 29 in LAYOUT
+	main.wood = 100
+	main.materials = {stone = 20, steel = 20, obsidian = 20}
+
+	# The numbers.
+	check(Raids.heat(2, 1) == 3 and Raids.wave_count(0) == 3 and Raids.wave_count(3) == 6, "each heat adds a wave to the 3")
+	check(Raids.wave_size(1, 0) == 3 and Raids.wave_size(3, 0) == 7 and Raids.wave_size(1, 2) == 5 and Raids.wave_size(6, 3) == 16, "waves of 3, 5, 7..., and each heat adds a raider to every wave")
+	check(Raids.bosses(3) == 0 and Raids.bosses(4) == 1 and Raids.bosses(9) == 1, "a boss comes in each wave after the 3rd")
+	check(Raids.toughness(0) == 1.0 and Raids.toughness(2) == 1.5, "each heat gives raiders +25% HP and attack")
+	var paid: Dictionary = Raids.reward(2, 1, 2)
+	check(paid.coins == 15 and paid.materials.values().reduce(func(a, b): return a + b) == 6, "and +25%% coins and materials (%s)" % paid)
+
+	# Bad Omen is a 4th wish at the well. It's for this run, gives no XP, and
+	# heats up raids.
+	var omen: Dictionary = Wishes.POOL.filter(func(w): return w.id == Wishes.BAD_OMEN)[0]
+	check(Wishes.POOL.size() == 4 and Wishes.POOL.back() == omen and omen.name == "Bad Omen", "Bad Omen is the 4th wish at the well")
+	main._on_wish_made(omen)
+	check(main._wish(Wishes.BAD_OMEN) == 1 and main.wish_count() == 0 and main.log_lines.back() == "You wish for Bad Omen. Your next raid will be harder.", "making it adds no XP (%s)" % main.log_lines.back())
+	main._refresh_hud()
+	check(main._hud.text.contains("\nWishes: Bad Omen x1\n"), "the bar lists it, with no XP")
+	check(Wishes.xp_count({challenge = 2, bad_omen = 3}) == 2, "only the other wishes count for XP")
+	check(Base.load_changes(main.base_save_path).get("omens") == null, "and it isn't saved with your base")
+
+	# The totem says what's coming.
+	bar.pick_kind("totem")
+	var totem := Vector2i(15, row)
+	check(main._build_at(totem), "a totem")
+	player.place(totem + Vector2i.LEFT)
+	player.shield_turns = 1000  # nothing hurts you while these checks run
+	press(main, KEY_RIGHT)
+	var said: Array = main.log_lines.slice(-2)
+	check(said[0].begins_with("Walk into the totem again to call a raid: 4 waves") and said[1] == "Heat 1, from 1 Bad Omen: raiders get +25% HP and attack, a boss comes in each wave after the 3rd, and waves pay 25% more.", "the totem tells you the heat (%s)" % [said])
+	press(main, KEY_RIGHT)
+	var raiders: Array = main.enemies.filter(func(e): return e.raider)
+	check(main.raid_wave == 1 and main.raid_heat == 1 and main.raids_called == 1 and raiders.size() == Raids.wave_size(1, 1), "a raid at heat 1: wave 1 is %d raiders (%d)" % [Raids.wave_size(1, 1), raiders.size()])
+	var plain := Enemy.new()
+	var first = raiders[0]
+	plain.setup(Enemy.kind_named(first.kind_name), first.stat_depth)
+	if first.elite:
+		plain.make_elite()
+	check(first.max_hp == ceili(plain.max_hp * 1.25) and first.attack == ceili(plain.attack * 1.25), "raiders get +25%% HP and attack (%d/%d HP, %d/%d attack)" % [first.max_hp, plain.max_hp, first.attack, plain.attack])
+	plain.free()
+	check(hud_line(main).contains("   Raid: wave 1/4, 4 left, heat 1"), "the bar shows the heat (%s)" % hud_line(main))
+
+	# Waves pay 25% more, and wave 4 brings a Cow.
+	kill_raiders(main)
+	check(main.log_lines.back().begins_with("Wave 1 beaten! +6 coins and ") and prize_count(main.log_lines.back()) == 3, "wave 1 pays 6 coins and 3 materials (%s)" % main.log_lines.back())
+	for wave in [2, 3]:
+		for i in Raids.BREAK + 1:
+			press(main, KEY_SPACE)
+		check(main.raid_wave == wave and main.enemies.size() == Raids.wave_size(wave, 1) and not main.enemies.any(func(e): return e.has_method("boss_turn")), "wave %d: %d raiders, no boss" % [wave, Raids.wave_size(wave, 1)])
+		kill_raiders(main)
+	for i in Raids.BREAK + 1:
+		press(main, KEY_SPACE)
+	var cows: Array = main.enemies.filter(func(e): return e.has_method("boss_turn"))
+	check(main.raid_wave == 4 and main.enemies.size() == Raids.wave_size(4, 1) + 1 and cows.size() == 1, "wave 4: %d raiders and a Cow (%d)" % [Raids.wave_size(4, 1), main.enemies.size()])
+	check(main.log_lines.back() == "A Cow comes with them!", "the log says so (%s)" % main.log_lines.back())
+	var cow = cows[0]
+	check(cow.raider and cow.display_name == "Cow" and cow.max_hp == ceili((20 + 8 * maxi(player.level, Raids.BOSS_MIN_DEPTH)) * 1.25) and cow.attack == ceili((maxi(player.level, Raids.BOSS_MIN_DEPTH) - 1) * 1.25), "it's a raider, at least as strong as the depth-5 Cow, and heated up (%d HP, %d attack)" % [cow.max_hp, cow.attack])
+	check(hud_line(main).contains("Raid: wave 4/4, %d left, heat 1" % (Raids.wave_size(4, 1) + 1)), "the bar counts it (%s)" % hud_line(main))
+	var held: int = main.stats.raids
+	var bosses: int = main.stats.bosses
+	kill_raiders(main)
+	check(main.raid_wave == 0 and main.stats.raids == held + 1 and main.stats.bosses == bosses + 1, "beating wave 4 ends the raid, and the Cow counts as a boss beaten")
+	check(main.log_lines.back().begins_with("You held off the raid! +25 coins and ") and prize_count(main.log_lines.back()) == 10, "the last wave pays 25 coins and 10 materials (%s)" % main.log_lines.back())
+
+	# Every raid called this run heats up the next one, on top of Bad Omen.
+	player.place(totem + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	said = main.log_lines.slice(-2)
+	check(said[0].contains(": 5 waves") and said[1].begins_with("Heat 2, from 1 Bad Omen and 1 raid already this run: raiders get +50% HP and attack"), "the next raid is hotter (%s)" % [said])
+	main.wishes.erase(Wishes.BAD_OMEN)
+	main.raids_called = 3
+	main._totem_asked = false
+	press(main, KEY_RIGHT)
+	check(main.log_lines.back().begins_with("Heat 3, from 3 raids already this run: "), "raids called this run count without Bad Omen too (%s)" % main.log_lines.back())
+	main._new_floor()  # home again on a light hook: the run goes on
+	check(main.raids_called == 3 and main.raid_wave == 0, "the count lasts the whole run")
+
+	# A raid Cow comes straight for you and breaks through, like a raider. Its
+	# charge stops at gates.
+	main.raids_called = 0
+	clear_enemies(main)
+	var you := Vector2i(5, row)
+	player.place(you)
+	main.coins.clear()
+	main.loot.clear()
+	bar.pick_kind("wall")
+	bar.pick_tier("stone")
+	for c in [you + Vector2i.LEFT, you + Vector2i.UP, you + Vector2i.DOWN]:
+		check(main._build_at(c), "a stone wall next to you at %s" % c)
+	bar.pick_kind("gate")
+	bar.pick_tier("wood")
+	var gate := you + Vector2i.RIGHT
+	check(main._build_at(gate), "and a wooden gate")
+	main._start_raid()
+	clear_enemies(main)
+	cow = Cow.new()
+	cow.setup_boss(5)
+	cow.raider = true
+	cow.plot = main.NOWHERE
+	cow.special_in = 1000  # no big attacks: just walking
+	main._add_enemy(cow, you + Vector2i(4, 0))
+	check(cow._charge_path(main, you).is_empty(), "a Cow can't charge through a gate")
+	for i in 40:
+		if not main.built.has(gate):
+			break
+		press(main, KEY_SPACE)
+	check(not main.built.has(gate) and main.log_lines.has("Cow breaks the wooden gate!"), "a raid Cow breaks the gate in its way (%s)" % [main.log_lines])
+
+	player.shield_turns = 0
+	main.wishes = wishes
+	main.raids_called = 0
 	DirAccess.remove_absolute(main.base_save_path)
 	main._new_floor()
 	bar.pick_kind("wall")

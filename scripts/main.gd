@@ -150,6 +150,8 @@ var _spawn_tex: Texture2D
 var _carry_hint := false  # said that materials only come home with a light hook
 var raid_wave := 0  # in the base: the raid's wave, the one on now or the last one beaten (see raids.gd); 0 with no raid
 var raid_strength := 1  # the depth raiders are as strong as: your level when the raid started
+var raid_heat := 0  # how much harder the raid is (see raids.gd): Bad Omens and earlier raids this run
+var raids_called := 0  # raids you called this run: each one makes the next one hotter
 var raid_break := 0  # turns until the next wave comes, between waves
 var wall_damage := {}  # in a raid: Vector2i -> the damage done to what you built there (or one of LAYOUT's walls)
 var _raid_ring := {}  # in a raid: the tiles just outside your land, where raiders come in (Vector2i -> true)
@@ -1567,7 +1569,7 @@ func _on_wish_made(wish: Dictionary) -> void:
 	stats.wishes += 1
 	well_used = true
 	state = State.PLAYER_TURN
-	_log("You wish for %s. It starts on the next floor." % wish.name)
+	_log("You wish for %s. %s" % [wish.name, Wishes.starts(wish)])
 	queue_redraw()
 	_refresh_hud()
 
@@ -1577,12 +1579,9 @@ func _wish(id: String) -> int:
 	return wishes.get(id, 0)
 
 
-## Wishes made this run, all kinds together.
+## Wishes made this run that give XP: all but Bad Omen.
 func wish_count() -> int:
-	var total := 0
-	for n in wishes.values():
-		total += n
-	return total
+	return Wishes.xp_count(wishes)
 
 
 func _on_shop_closed() -> void:
@@ -1951,12 +1950,41 @@ func _use_totem() -> void:
 		_start_raid()
 	else:
 		_totem_asked = true
-		_log("Walk into the totem again to call a raid: %d waves of raiders as strong as on depth %d. If they kill you, your run is over." % [Raids.WAVES.size(), player.level])
+		var heat := _next_heat()
+		_log("Walk into the totem again to call a raid: %d waves of raiders as strong as on depth %d. If they kill you, your run is over." % [Raids.wave_count(heat), player.level])
+		if heat > 0:
+			_log("Heat %d, from %s: raiders get +%d%% HP and attack, a boss comes in each wave after the %s, and waves pay %d%% more." % [heat, _heat_from(), roundi(Raids.HEAT_STRENGTH * heat * 100), _ordinal(Raids.WAVES), roundi(Raids.HEAT_REWARD * heat * 100)])
 	_refresh_hud()
+
+
+## The heat a raid called now would have (see raids.gd).
+func _next_heat() -> int:
+	return Raids.heat(_wish(Wishes.BAD_OMEN), raids_called)
+
+
+## "2 Bad Omens and 1 raid already this run", for the log.
+func _heat_from() -> String:
+	var parts := []
+	var omens := _wish(Wishes.BAD_OMEN)
+	if omens > 0:
+		parts.append("%d Bad Omen%s" % [omens, "" if omens == 1 else "s"])
+	if raids_called > 0:
+		parts.append("%s already this run" % Stats.count(raids_called, "raid"))
+	return " and ".join(parts)
+
+
+## "1st", "2nd", "3rd", "4th"...
+func _ordinal(n: int) -> String:
+	var suffix := "th"
+	if n % 100 < 11 or n % 100 > 13:
+		suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+	return "%d%s" % [n, suffix]
 
 
 ## The totem calls a raid: the first wave comes in from outside your land.
 func _start_raid() -> void:
+	raid_heat = _next_heat()
+	raids_called += 1
 	raid_wave = 1
 	raid_strength = player.level
 	raid_break = 0
@@ -1964,37 +1992,57 @@ func _start_raid() -> void:
 	_raid_ring = Raids.ring(land, map_rect())
 	_build_raid_astar()
 	var n := _spawn_wave()
-	_log("The totem roars! Wave 1 of %d: %d raiders are coming from outside your land." % [Raids.WAVES.size(), n])
+	_log("The totem roars! Wave 1 of %d: %d raiders are coming from outside your land." % [Raids.wave_count(raid_heat), n])
 	queue_redraw()
 	_minimap.queue_redraw()
 
 
-## The raiders of wave `raid_wave`, on the tiles just outside your land, as
-## far from you as there's room for. Returns how many came.
+## The raiders of wave `raid_wave` and its boss, if it has one, on the tiles
+## just outside your land, as far from you as there's room for. Returns how
+## many raiders came, not counting the boss.
 func _spawn_wave() -> int:
 	var taken := {}
 	for e in enemies:
 		taken[e.grid_pos] = true
 	var free := _raid_ring.keys().filter(func(c): return not taken.has(c))
 	var far := free.filter(func(c): return _dist(c, player.grid_pos) >= Raids.SPAWN_DIST)
-	var count: int = Raids.WAVES[raid_wave - 1]
-	var spots: Array = far if far.size() >= count else free
+	var count := Raids.wave_size(raid_wave, raid_heat)
+	var bosses := Raids.bosses(raid_wave)
+	var spots: Array = far if far.size() >= count + bosses else free
 	spots.shuffle()
-	for i in mini(count, spots.size()):
-		var e := Enemy.new()
-		e.setup(Enemy.random_kind(raid_strength), raid_strength)
-		if randf() < Enemy.elite_chance(raid_strength):
-			e.make_elite()
+	var came := mini(count + bosses, spots.size())
+	for i in came:
+		var e
+		if i < bosses:
+			e = Raids.BOSSES.pick_random().new()
+			e.setup_boss(maxi(raid_strength, Raids.BOSS_MIN_DEPTH))
+		else:
+			e = Enemy.new()
+			e.setup(Enemy.random_kind(raid_strength), raid_strength)
+			if randf() < Enemy.elite_chance(raid_strength):
+				e.make_elite()
 		e.raider = true
 		e.plot = NOWHERE  # it came with no land
+		_heat_up(e)
 		_add_enemy(e, spots[i])
-	return mini(count, spots.size())
+	return came - mini(bosses, came)
+
+
+## Heat makes a raider (or a raid boss) tougher: Raids.toughness() times the
+## HP and attack.
+func _heat_up(e) -> void:
+	if raid_heat == 0:
+		return
+	var mult := Raids.toughness(raid_heat)
+	e.max_hp = ceili(e.max_hp * mult)
+	e.hp = e.max_hp
+	e.attack = ceili(e.attack * mult)
 
 
 ## The last raider of a wave is dead: its reward, then a break before the
 ## next wave, or the end of the raid.
 func _wave_beaten() -> void:
-	var got := Raids.reward(raid_wave, raid_strength)
+	var got := Raids.reward(raid_wave, raid_strength, raid_heat)
 	player.coins += got.coins
 	stats.coins += got.coins
 	for m in got.materials:
@@ -2004,7 +2052,7 @@ func _wave_beaten() -> void:
 	if not got.materials.is_empty():
 		prize += " and " + Builds.list(got.materials)
 	player.popup(prize, GOLD)
-	if raid_wave < Raids.WAVES.size():
+	if raid_wave < Raids.wave_count(raid_heat):
 		raid_break = Raids.BREAK
 		_break_from = turn
 		_log("Wave %d beaten! %s. Wave %d comes in %d turns." % [raid_wave, prize, raid_wave + 1, Raids.BREAK])
@@ -2022,7 +2070,11 @@ func _raid_tick() -> void:
 		return
 	raid_wave += 1
 	var n := _spawn_wave()
-	_log("Wave %d of %d: %d raiders are coming!" % [raid_wave, Raids.WAVES.size(), n])
+	_log("Wave %d of %d: %d raiders are coming!" % [raid_wave, Raids.wave_count(raid_heat), n])
+	for e in enemies:
+		if e.raider and e.has_method("boss_turn"):  # this wave's boss
+			var who := Stats.killer(e.display_name)
+			_log("%s%s comes with them!" % [who[0].to_upper(), who.substr(1)])
 	_minimap.queue_redraw()
 
 
@@ -2049,6 +2101,13 @@ func _raider_act(e) -> void:
 		_zap(e.grid_pos, player.grid_pos, Color(1, 0.9, 0.5))
 		_attack(e, player, true)
 		return
+	_raid_step(e)
+
+
+## A raider's step toward you, wherever you are on your land: onto the next
+## tile of the quickest way in (see _raid_cost), or a hit on what it has to
+## break there. Raid bosses walk with it too (see cow.gd).
+func _raid_step(e) -> void:
 	var path := _raid_astar.get_id_path(e.grid_pos, player.grid_pos, true)
 	if path.size() < 2:
 		return
@@ -2634,9 +2693,11 @@ func _refresh_hud() -> void:
 	if in_base():
 		var raiders := enemies.filter(func(e): return e.raider).size()
 		if raid_wave > 0 and raid_break > 0:
-			foes = "   Raid: wave %d/%d in %s" % [raid_wave + 1, Raids.WAVES.size(), Stats.count(raid_break, "turn")]
+			foes = "   Raid: wave %d/%d in %s" % [raid_wave + 1, Raids.wave_count(raid_heat), Stats.count(raid_break, "turn")]
 		elif raid_wave > 0:
-			foes = "   Raid: wave %d/%d, %d left" % [raid_wave, Raids.WAVES.size(), raiders]
+			foes = "   Raid: wave %d/%d, %d left" % [raid_wave, Raids.wave_count(raid_heat), raiders]
+		if raid_wave > 0 and raid_heat > 0:
+			foes += ", heat %d" % raid_heat
 		if enemies.size() > raiders:
 			foes += "   Enemies %d" % (enemies.size() - raiders)  # on your land
 	else:
@@ -2650,6 +2711,6 @@ func _refresh_hud() -> void:
 		player.weapon.get("name", "fists"),
 		"  ".join(skill_txt) if skill_txt else "none",
 		", ".join(passive_txt) if passive_txt else "none",
-		"\nWishes: %s (+%d%% XP)" % [", ".join(wish_txt), roundi(wish_count() * Wishes.REWARD * 100)] if wish_txt else "",
+		"\nWishes: %s%s" % [", ".join(wish_txt), " (+%d%% XP)" % roundi(wish_count() * Wishes.REWARD * 100) if wish_count() > 0 else ""] if wish_txt else "",
 		"\n".join(log_lines),
 	]
