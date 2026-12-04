@@ -369,12 +369,14 @@ In the base you can chop trees and build as usual, burn cards you don't want at 
 
 Each level-up offers 3 different cards. How often a card shows up depends on its rarity:
 
-| Rarity | Colour | Chance weight |
-|---|---|---|
-| Common | Grey | 60 |
-| Rare | Blue | 30 |
-| Epic | Purple | 10 |
-| Legendary | Yellow | 3 |
+| Rarity | Colour | Chance weight (each card) | Cards | Share of the cards offered |
+|---|---|---|---|---|
+| Common | Grey | 26 | 16 | about 51% |
+| Rare | Blue | 23 | 13 | about 37% |
+| Epic | Purple | 10 | 8 | about 9% |
+| Legendary | Yellow | 3 | 6 | about 2% |
+
+When you add cards, change the weights in `RARITY_WEIGHTS` (in `scripts/cards.gd`) if you want each rarity to keep its share.
 
 There are three kinds of card: **weapons**, **skills** and **passives**. Once you hold a weapon, a level-up never offers 3 weapons at once, so you're never forced to swap. With your fists, any mix can come up.
 

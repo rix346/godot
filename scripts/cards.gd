@@ -5,7 +5,10 @@ extends RefCounted
 ## Some passives need nothing in apply(): main.gd reads how many copies you
 ## hold (player.stacks()) times their number below.
 
-const RARITY_WEIGHTS := {common = 60, rare = 30, epic = 10, legendary = 3}
+## Each card's chance weight, by rarity. With 16 commons and 13 rares, these
+## make each rarity show up about as often as 60 and 30 did with 7 and 10:
+## about half the cards offered are common, 37% rare, 9% epic, 2% legendary.
+const RARITY_WEIGHTS := {common = 26, rare = 23, epic = 10, legendary = 3}
 ## What each copy of these passives adds (see main.gd for where they count).
 const SCAVENGER := 0.1  # chance that an enemy drops a coin (9 copies: every enemy always does)
 const PROSPECTOR := 0.1  # chance that an enemy drops a material (8 copies: always, from 25%)

@@ -260,7 +260,7 @@ func check_rules(main) -> void:
 	var player = main.player
 
 	# Level-ups never offer 3 weapons once you hold one, but can with fists.
-	# That's rare with so many other cards (about 1 roll in 900), so roll
+	# That's rare with so many other cards (about 1 roll in 330), so roll
 	# until it happens.
 	var all_weapons := 0
 	for i in 100000:
