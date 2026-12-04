@@ -4,7 +4,7 @@ A turn-based dungeon crawler made in Godot. Every run starts in your base, a cal
 
 ![Title screen](docs/title.png)
 
-**Contents:** [Running the game](#running-the-game) · [How to play](#how-to-play) · [Controls](#controls) · [Options](#options) · [Your base](#your-base) · [Building](#building) · [Campfire](#campfire) · [Enemies](#enemies) · [Boss floors](#boss-floors) · [Big floors](#big-floors) · [Coins and the shop](#coins-and-the-shop) · [Wishing well](#wishing-well) · [Light hook](#light-hook) · [Cards](#cards) · [Weapons](#weapons) · [Skills](#skills) · [Passives](#passives) · [Adding art](#adding-art) · [For developers](#for-developers) · [Credits](#credits)
+**Contents:** [Running the game](#running-the-game) · [How to play](#how-to-play) · [Controls](#controls) · [Options](#options) · [Your base](#your-base) · [Building](#building) · [Raids](#raids) · [Campfire](#campfire) · [Enemies](#enemies) · [Boss floors](#boss-floors) · [Big floors](#big-floors) · [Coins and the shop](#coins-and-the-shop) · [Wishing well](#wishing-well) · [Light hook](#light-hook) · [Cards](#cards) · [Weapons](#weapons) · [Skills](#skills) · [Passives](#passives) · [Adding art](#adding-art) · [For developers](#for-developers) · [Credits](#credits)
 
 ---
 
@@ -39,6 +39,7 @@ To try a change before it's merged, go to **Current Branch → Pull Requests**, 
 ![Gameplay](docs/game.png)
 
 - **Your base.** Every run starts in your base. Chop down trees for wood, and build walls, gates, spikes and more with the build bar. Sit by the campfire to look back on your runs and to buy more land, which comes with enemies on it. Walk into the portal to go down to depth 1. See [Your base](#your-base), [Building](#building) and [Campfire](#campfire).
+- **Raids.** Build a totem in your base and walk into it to call a raid: waves of raiders come in from outside your land and break through your walls to get to you. Beat each wave for coins and materials. Raids never start on their own, and dying in one ends your run. See [Raids](#raids).
 - **It's turn-based.** Nothing moves until you do. After each of your actions, every enemy takes its turn.
 - **Attack by walking into an enemy.** With a melee weapon or your fists, that hits for **2× your attack** (the ATK in the bar at the bottom). Holding a bow it's a plain 1× hit, since the bow does its damage by shooting.
 - **Healing.** You heal **1 HP every 10 turns** on your own, and 30% of your max HP every time you take the stairs. Cards like Second Wind, Vampiric Fangs, Bloodlust and Mend heal more.
@@ -53,7 +54,7 @@ To try a change before it's merged, go to **Current Branch → Pull Requests**, 
 - **Level up.** Kills give XP. Each level-up pauses the game and offers **3 cards**, and you pick one. Each level needs a bit more XP than the last.
 - **Dying.** The run is over, and your coins and the materials you're carrying are lost. Press **R** to go back to your base and start a new run, or **Esc** to go back to the menu.
 
-The bar at the bottom shows depth, turn, HP, attack, level, XP, enemies left, your weapon, skills, passives, your wishes (once you've made one) and the last few combat messages. In the dungeon it also shows the materials you're carrying. In your base it shows your wood (and your stone, steel and obsidian, once you have some) instead of the depth and turn, and the enemies left on your land, if there are any. Your coins are in its top-right corner.
+The bar at the bottom shows depth, turn, HP, attack, level, XP, enemies left, your weapon, skills, passives, your wishes (once you've made one) and the last few combat messages. In the dungeon it also shows the materials you're carrying. In your base it shows your wood (and your stone, steel and obsidian, once you have some) instead of the depth and turn, and the enemies left on your land, if there are any. During a raid it shows the wave and how many raiders are left, or how many turns until the next wave. Your coins are in its top-right corner.
 
 You start with **20 HP** and **3 attack**.
 
@@ -71,12 +72,13 @@ These are the default keys. You can change the keys for moving, waiting and skil
 | Left mouse click on an enemy | Choose the target for a ranged weapon (doesn't use a turn) |
 | Walk into a tree, rock or ore in your base | Chop the tree for 2 wood, break the rock for 2 stone, or mine the ore for 2 steel |
 | Left mouse click on the build bar in your base | Pick what to build, and what it's made of |
-| Left mouse click on the map in your base | Build what's picked on the build bar, or take down what you built and get it all back (doesn't use a turn) |
-| Right mouse click on the map in your base | Take down what you built, whatever is picked (doesn't use a turn) |
+| Left mouse click on the map in your base | Build what's picked on the build bar, or take down what you built and get it all back (doesn't use a turn, except during a raid) |
+| Right mouse click on the map in your base | Take down what you built, whatever is picked (doesn't use a turn, except during a raid) |
 | 1, 2, 3 or click | Pick a card on the level-up screen, buy one in the shop, or make a wish at the well |
 | Walk into the shopkeeper | Open the shop (doesn't use a turn) |
 | Walk into the wishing well | See the wishes (doesn't use a turn) |
 | Walk into the campfire in your base | Sit by the fire: your stats, and burning cards for wood (doesn't use a turn) |
+| Walk into a totem in your base | Call a raid: walk into it twice in a row to start one (doesn't use a turn) |
 | Step on the light hook | Go up to your base in the middle of a run |
 | R | Go back to your base after dying, or reroll the shop's cards (5 coins) |
 | Esc | Leave the shop or the well, cancel Break Wall, or go back to the title screen |
@@ -99,10 +101,10 @@ Press **Options** on the title screen.
 
 ![Your base](docs/base.png)
 
-Every run starts in your base, and when you die, **R** brings you back there. A [light hook](#light-hook) can also take you there in the middle of a run. It's a calm place with no fog, and the only enemies come with [land you buy](#buying-land).
+Every run starts in your base, and when you die, **R** brings you back there. A [light hook](#light-hook) can also take you there in the middle of a run. It's a calm place with no fog, and the only enemies come with [land you buy](#buying-land), or with a [raid](#raids) you call yourself.
 
 - **Chop trees.** Walk into a tree to chop it down. You get **2 wood**, and the tree leaves open ground. Chopping uses a turn, like an attack. Trees don't grow back. The bar at the bottom shows your wood. [Land you buy](#buying-land) also has rocks to break for stone and ore to mine for steel, the same way.
-- **Build.** Pick something on the build bar along the bottom of the map, then click the map to build it: walls, gates, spikes and barricades in wood, stone, steel or obsidian, another campfire, soil to fill in water, and new spots for where you appear and for the portal. Click what you built to take it down and get it all back. See [Building](#building).
+- **Build.** Pick something on the build bar along the bottom of the map, then click the map to build it: walls, gates, spikes and barricades in wood, stone, steel or obsidian, a totem to call raids, another campfire, soil to fill in water, and new spots for where you appear and for the portal. Click what you built to take it down and get it all back. See [Building](#building).
 - **It's saved.** What you built, the trees, rocks and ore you've cleared, your wood and other materials, and your land (with the enemies still on it) stay after you die and after you quit the game. In the browser version on itch.io they're saved in your browser. Private windows and clearing your browsing data lose them. To start your base over, use **Reset base progress** in [Options](#options).
 - **Sit by the campfire.** Walk into it to see your stats, burn cards for wood and buy more land. See [Campfire](#campfire).
 - **Go down.** Walk into the portal to start the run on depth 1, or to go back to your run after a light hook. It starts out between the four stones, and you can move it with the build bar.
@@ -113,11 +115,11 @@ More is planned later, like people to meet and crafting.
 
 ## Building
 
-![Building in your base: stone, steel and obsidian walls, a steel gate with obsidian spikes in front of it, wooden and stone barricades, a second campfire with the spot where you appear moved next to it, and the build bar with Wall and Stone picked](docs/building.png)
+![Building in your base: stone, steel and obsidian walls, a steel gate with obsidian spikes in front of it, wooden and stone barricades, a second campfire with the spot where you appear moved next to it, a totem, and the build bar with Wall and Stone picked](docs/building.png)
 
 In your base, the **build bar** along the bottom of the map picks what a click builds. Pick a thing on the left, and for walls, gates, spikes and barricades, the material it's made of on the right. The material buttons show how much of each you have. Hover over a button to see what it does and what it costs, or where its material comes from.
 
-- **Left click** the map to build what's picked. The gold outline shows where a click will build, and it turns red when you don't have enough. Building doesn't use a turn.
+- **Left click** the map to build what's picked. The gold outline shows where a click will build, and it turns red when you don't have enough. Building doesn't use a turn, except during a [raid](#raids).
 - **Take it down** with a left or right click, and you get **all of it back**. A right click only ever takes things down, whatever is picked. The base's own walls are wooden walls, so they come down for 1 wood each.
 - **Where you can build:** open ground on your land. Not on trees, rocks, ore, water (except with soil), the campfire, the portal, the spot where you appear, coins or materials lying on the ground, an enemy, or where you stand.
 - **It's saved** with the rest of your base.
@@ -128,12 +130,13 @@ In your base, the **build bar** along the bottom of the map picks what a click b
 | **Gate** | 2 | You walk through it, enemies can't |
 | **Spikes** | 2 | Hurt an enemy that steps on them: 2 damage for wooden spikes, 4 for stone, 7 for steel and 12 for obsidian. You can walk on them, and they don't hurt you |
 | **Barricade** | 1 | Blocks walking, but arrows fly over it, yours and the archers' |
+| **Totem** | 10 wood | Walk into it to call a [raid](#raids) on your base |
 | **Campfire** | 10 wood | Another campfire to sit by |
 | **Soil** | 2 wood | Click water to turn it into ground. Click that ground again to dig it back out and get the wood back |
 | **Spawn point** | 10 wood | Click open ground to appear there when you come home. You can click where you stand |
 | **Portal** | 10 wood | Click open ground to move the portal there |
 
-Walls, gates, spikes and barricades come in **wood, stone, steel and obsidian**, and cost that much of the material they're made of: a stone wall costs 1 stone, and steel spikes 2 steel. A wooden wall looks just like the base's own walls. For now, the material changes how they look and how hard spikes hit. Moving the spawn point or the portal costs 10 wood every time, and you don't get it back.
+Walls, gates, spikes and barricades come in **wood, stone, steel and obsidian**, and cost that much of the material they're made of: a stone wall costs 1 stone, and steel spikes 2 steel. A wooden wall looks just like the base's own walls. The material changes how they look, how hard spikes hit, and how much it takes a raid to break them (see [Raids](#raids)). Moving the spawn point or the portal costs 10 wood every time, and you don't get it back.
 
 ### Materials
 
@@ -150,13 +153,40 @@ Walls, gates, spikes and barricades come in **wood, stone, steel and obsidian**,
 
 ---
 
+## Raids
+
+![A raid on the base: a goblin on the spikes in front of the steel gate, next to the hole where it broke a wooden wall, another goblin coming past the barricades, a raider hitting the house's top wall, and the bar showing "Raid: wave 1/3, 3 left"](docs/raid.png)
+
+Build a **totem** (10 wood) and walk into it to call a raid on your base. Raids never start on their own. The first time you walk into the totem it tells you what's coming, and walking into it again starts the raid. That doesn't use a turn.
+
+- **Three waves:** 3 raiders, then 5, then 7. They're as strong as the enemies on the depth that matches your level when the raid starts (at level 4, the ones on depth 4), and from level 9 some are elites.
+- **They come from outside.** Raiders come in from just outside your land, at least 12 steps away from you when there's room. Once your land is more than one screen, the minimap shows them as red dots, and the ones still outside your land at the edge of the map.
+- **They know where you are,** and come straight for you. They break what's in their way: walls, gates, barricades, totems, campfires you built and the base's own walls. Or they walk round it, when that's quicker: they break a wooden wall rather than walk 7 steps round it, but walk a long way round an obsidian one. They can't get through trees, rocks, ore or water, and they walk over spikes (which hurt them). Archers only shoot once they're on your land.
+- **What they break is gone,** and so is what it was made of. A wall that's been hit shows how much it has left.
+- **Beating a wave** gives **coins** (5 for wave 1, 10 for wave 2, 15 for wave 3) and **materials** (2, 4 and 6 of them, the way enemies drop them on the raid's depth: stone, then steel from level 5 and obsidian from level 10). They go straight into your base. The next wave comes **5 turns** later, so you have time to patch things up.
+- **After the last wave,** your walls are patched up: anything that was hit but not broken is as good as new. Stories at the campfire counts the raids you've held off.
+- **During a raid,** building and taking things down use a turn, and the campfire and the portal don't work. Raiders killed outside your land give you their coins and materials straight away.
+- **Dying in a raid ends your run,** like any other death. What the raid broke stays broken.
+
+How much it takes to break each thing:
+
+| | Wood | Stone | Steel | Obsidian |
+|---|---|---|---|---|
+| **Wall**, **gate** | 20 | 40 | 80 | 160 |
+| **Barricade** | 10 | 20 | 40 | 80 |
+| **Totem**, **campfire** | 20 | | | |
+
+The base's own walls are wooden walls (20). Spikes, trees, rocks, ore, water and the base's first campfire can't be broken. Each hit takes off as much as the raider's attack.
+
+---
+
 ## Campfire
 
 ![The campfire's three cards](docs/campfire.png)
 
 Walk into the campfire in your base to sit by it. It doesn't use a turn. Pick one of its three cards with a click or **1**, **2**, **3**. **Esc** goes back, then leaves.
 
-- **Stories.** Your stats: this run so far (your level, deepest depth, kills, turns and coins), your best run (deepest depth, highest level, most kills, most turns), all your runs together (runs, enemies killed, bosses beaten, coins found, wishes made, trees chopped and cards burned), and how your last run ended and what killed you. They're saved, so they stay after you quit. Runs from before the campfire was added aren't counted.
+- **Stories.** Your stats: this run so far (your level, deepest depth, kills, turns and coins), your best run (deepest depth, highest level, most kills, most turns), all your runs together (runs, enemies killed, bosses beaten, raids held off, coins found, wishes made, trees chopped and cards burned), and how your last run ended and what killed you. They're saved, so they stay after you quit. Runs from before the campfire was added aren't counted.
 - **Burn cards.** Pick cards you hold and throw them into the fire for wood: **1** for a common card, **2** for a rare, **3** for an epic and **5** for a legendary. Each copy of a passive and each skill upgrade is its own card. A burned card is gone for the rest of the run, and so is what it did (healing it gave you stays). Burn your last copy of a skill to free its slot. Your cards only last for one run, so this is for when a [light hook](#light-hook) brings you home in the middle of one.
 - **Base upgrades.** A map of your land, 3 × 3 screens with your base in the middle, where you buy more of it. See [Buying land](#buying-land).
 
@@ -397,7 +427,7 @@ All art lives in [`art/`](art/README.md) and is picked up **by file name**. Drop
 - Wishing well: `well.png` (32×32, drawn darker once it's dry). Icons on the wish cards: `wish_challenge.png`, `wish_boss_madness.png`, `wish_loud_steps.png` (32×32). Until they exist, the well is a ring of stones around blue water, and the wish cards have no icon.
 - Bosses: `cow.png` (32×32). Until it exists, the Cow is a white square with a `C`.
 - Your base: `base_floor.png`, `base_wall.png`, `tree.png`, `rock.png`, `ore.png`, `water.png`, `campfire.png`, `portal.png` and `spawn_point.png` (32×32). Until they exist, the base is drawn with plain shapes.
-- Building: the materials, `wood.png`, `stone.png`, `steel.png` and `obsidian.png` (on the build bar, and at half size lying on the floor), and what you build, by kind and material: `wall_stone.png`, `gate_wood.png`, `spikes_obsidian.png`, `barricade_steel.png` and so on (32×32). A wooden wall uses `base_wall.png`. Until they exist, they're drawn with plain shapes in the material's colour.
+- Building: the materials, `wood.png`, `stone.png`, `steel.png` and `obsidian.png` (on the build bar, and at half size lying on the floor), and what you build, by kind and material: `wall_stone.png`, `gate_wood.png`, `spikes_obsidian.png`, `barricade_steel.png` and so on (32×32). A wooden wall uses `base_wall.png`. Until they exist, they're drawn with plain shapes in the material's colour. The totem is `totem.png`, and until it exists it's a carved post with wings, whose eyes glow red during a raid.
 - Campfire: pictures on its three cards, `campfire_stories.png`, `campfire_burn.png` and `campfire_land.png` (32×32). Until they exist, the cards have no picture.
 
 The full list is in [art/README.md](art/README.md). **Commit each `.png` together with its `.png.import` file.**
@@ -414,10 +444,11 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/options_ui.gd` | The Options screen: changing keys, and resetting the base (`RESET_WAIT` is the countdown before it works) |
 | `scripts/keybinds.gd` | The keys you can change (`ACTIONS`, with their defaults), and saving them |
 | `scripts/scroll.gd` | The parchment scroll that the title screen and Options are drawn on |
-| `scenes/main.tscn`, `scripts/main.gd` | The base (chopping trees, breaking rocks and mining ore, building, buying land and its enemies), dungeon generation (rooms, big floors, and caves on boss floors), the camera and minimap, fog of war, turn loop, combat, weapons, skills, coins, materials (drops, and carrying them home), shop, wishing well and what the wishes change, light hook, HUD |
+| `scenes/main.tscn`, `scripts/main.gd` | The base (chopping trees, breaking rocks and mining ore, building, buying land and its enemies, raids), dungeon generation (rooms, big floors, and caves on boss floors), the camera and minimap, fog of war, turn loop, combat, weapons, skills, coins, materials (drops, and carrying them home), shop, wishing well and what the wishes change, light hook, HUD |
 | `scripts/base.gd` | The base's starting map (`LAYOUT`, one character per tile), what a tree, rock or ore gives (`YIELDS`), the land around it (its prices are `PLOT_PRICES`, its enemies `PLOT_ENEMIES`, its rocks and ore `PLOT_ROCKS` and `PLOT_ORE`, and `make_plot()` makes it), and saving what players change |
-| `scripts/builds.gd` | What you can build (`KINDS`, with what each costs), the materials (`TIERS`), how hard spikes hit (`SPIKE_DAMAGE`), and what enemies drop (`DROP_CHANCE`, `DROP_FROM`, `DROP_WEIGHT`, `BOSS_OBSIDIAN`) |
+| `scripts/builds.gd` | What you can build (`KINDS`, with what each costs), the materials (`TIERS`), how hard spikes hit (`SPIKE_DAMAGE`), how much it takes a raid to break things (`HP`, and each kind's `hp` share of it), and what enemies drop (`DROP_CHANCE`, `DROP_FROM`, `DROP_WEIGHT`, `BOSS_OBSIDIAN`) |
 | `scripts/build_bar.gd` | The build bar along the bottom of the map in your base |
+| `scripts/raids.gd` | Raids: the waves (`WAVES`), the break between them (`BREAK`), where raiders come in (`ring()`, `SPAWN_DIST`), what beating a wave gives (`reward()`, `COINS`, `MATERIALS`), and how raiders weigh breaking a wall against walking round it (`WALL_STEPS`) |
 | `scripts/unit.gd` | Shared grid unit: HP, drawing, damage, movement |
 | `scripts/player.gd` | XP, levels and the stats cards change |
 | `scripts/enemy.gd` | Enemy types (`KINDS`), depth scaling, the tougher mix deeper down (`random_kind`) and elites |
@@ -430,10 +461,11 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/campfire_ui.gd` | The campfire screen: Stories, burning cards (the wood for each rarity is `BURN_WOOD`) and base upgrades (the map of your land, and buying more) |
 | `scripts/stats.gd` | Your stats over every run (`START` lists them), and saving them |
 | `tools/sim.gd` | Headless bot that plays random turns (smoke test) |
-| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards), that burning any card undoes it, buying land (prices, where you can buy, the map and minimap, the land's enemies following you and going back to their land, saving and killing them, building on it, its rocks and ore), building (every kind and material, what it costs and gives back, gates, spikes, barricades and arrows, campfires, soil, moving the spawn point and the portal, saving), materials (drops, carrying them home, losing them when you die), then applies every card and fires every skill on a depth-3 floor |
+| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards), that burning any card undoes it, buying land (prices, where you can buy, the map and minimap, the land's enemies following you and going back to their land, saving and killing them, building on it, its rocks and ore), building (every kind and material, what it costs and gives back, gates, spikes, barricades and arrows, campfires, soil, moving the spawn point and the portal, saving), materials (drops, carrying them home, losing them when you die), raids (the totem, where raiders come in, each wave and its reward, breaking walls and gates or walking round them, the campfire and portal during a raid, saving what broke, dying in one), then applies every card and fires every skill on a depth-3 floor |
 
 **Changing the base:** edit `LAYOUT` in `scripts/base.gd`. The key is at the top of the file. `LAYOUT` is the middle of the land, and the land around it is made at random when it's bought (`make_plot()`). Only what players change is saved (what they built or took down, the trees, rocks and ore they cleared, the water they filled in, where they moved the spawn point and the portal, their wood and materials, and the land they bought with the enemies still on it), so edits to `LAYOUT` reach everyone's base. To start your own base over, use **Reset base progress** in Options.
 **Building:** what you can build is `KINDS` in `scripts/builds.gd`, in the order the build bar shows them, and tiered kinds come in each material in `TIERS`. What building one does is in `_build()` and `_place()` in `scripts/main.gd`, what enemies can't walk through and what arrows can't fly past in `_blocks_enemies()` and `_see_through()`, and how it's drawn until its art exists in `_draw_built()`. What enemies drop is `roll_drop()` in `scripts/builds.gd`.
+**Raids:** the numbers are at the top of `scripts/raids.gd`, and how much it takes to break things is `HP` in `scripts/builds.gd`. The raid itself is in the Raids part of `scripts/main.gd`: `_use_totem()` and `_start_raid()` start it, `_spawn_wave()` brings in a wave, `_raider_act()` is a raider's turn (raiders find their way with their own pathfinding, `_raid_astar`, where a wall costs extra steps for the HP it has left, `_raid_cost()`), `_hit_wall()` breaks things, and `_wave_beaten()`, `_raid_tick()` and `_end_raid()` run the waves. Raiders and the raid aren't saved, only what they broke.
 **Keys:** the actions you can change, with their default keys, are `ACTIONS` in `scripts/keybinds.gd`. Each player's keys are saved in `dungeons_to_the_bottom_keys.json` in Godot's user data folder (in Godot: **Project → Open User Data Folder**). To add an action, add it to `ACTIONS` and handle it in `_unhandled_input()` in `scripts/main.gd`.
 **Adding an enemy:** add a line to `KINDS` in `scripts/enemy.gd`. The optional keys are `actions`, `range`, `slow` and `poison`.
 **Big floors:** `BIG_FLOOR_SIZE`, `BIG_FLOOR_CHANCE`, `BIG_FLOOR_FIRST_DEPTH` and `BIG_FLOOR_ENEMIES` at the top of `scripts/main.gd` set how big they are, how often they come, from which depth, and how many more enemies they have.

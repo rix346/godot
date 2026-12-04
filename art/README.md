@@ -27,6 +27,7 @@ Anything without a file is drawn as a coloured square with a letter.
 | `wood.png`, `stone.png`, `steel.png`, `obsidian.png` | materials: icons on the build bar's buttons, and stone, steel and obsidian lying on the floor, drawn at half size (16x16) like coins (until they exist, the bar's buttons have no picture, and on the floor they're small gems in the material's colour) |
 | `wall_stone.png`, `wall_steel.png`, `wall_obsidian.png` | walls you build (a wooden wall uses `base_wall.png`) |
 | `gate_<material>.png`, `spikes_<material>.png`, `barricade_<material>.png` (`gate_wood.png`, `spikes_obsidian.png`, ...) | gates, spikes and barricades you build, in `wood`, `stone`, `steel` and `obsidian`. Like the walls you build, they're drawn on top of `base_floor.png`, so transparency works (until they exist, simple shapes in the material's colour) |
+| `totem.png` | the totem you build in your base to call raids, drawn on top of `base_floor.png`, so transparency works (until it exists, a carved post with wings, whose eyes glow red during a raid) |
 | `cow.png` | the Cow, the boss of every 5th depth (until it exists, a white square with a `C`). Boss caves use `floor.png`, `wall.png` and `stairs.png` (or the `_1` versions) |
 | `rat.png`, `bat.png`, `goblin.png`, `archer.png`, `orc.png`, `brute.png`, `wraith.png`, `spider.png`, `knight.png` | enemies (name from `KINDS` in `scripts/enemy.gd`, lowercase) |
 

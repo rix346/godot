@@ -10,9 +10,10 @@ extends SceneTree
 # the light hook up to your base and back, changing keys, Options on the
 # title screen (its keys and the base reset), the campfire (your stats in
 # Stories, and burning cards for wood), buying the land around your base
-# (its trees, rocks, ore, water and enemies) and building (every kind and
+# (its trees, rocks, ore, water and enemies), building (every kind and
 # material on the build bar, and the materials enemies drop and you carry
-# home), and prints FAIL for anything that's broken.
+# home) and raids (the totem, the waves, raiders breaking walls, rewards),
+# and prints FAIL for anything that's broken.
 const Base := preload("res://scripts/base.gd")
 const Builds := preload("res://scripts/builds.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
@@ -25,6 +26,7 @@ const Enemy := preload("res://scripts/enemy.gd")
 const Cow := preload("res://scripts/cow.gd")
 const ShopUI := preload("res://scripts/shop_ui.gd")
 const Wishes := preload("res://scripts/wishes.gd")
+const Raids := preload("res://scripts/raids.gd")
 const ARROW_KEYS := {Vector2i.UP: KEY_UP, Vector2i.DOWN: KEY_DOWN, Vector2i.LEFT: KEY_LEFT, Vector2i.RIGHT: KEY_RIGHT}
 
 var failures := 0
@@ -103,6 +105,7 @@ func _initialize():
 	check_campfire_rules(main)
 	check_land_rules(main)
 	check_building_rules(main)
+	check_raid_rules(main)
 
 	main.depth = 3
 	main._new_floor()
@@ -1762,6 +1765,13 @@ func check_building_rules(main) -> void:
 	check(bar.visible and bar.kind == "wall" and bar.tier == "wood", "your base has the build bar, with wooden walls picked")
 	check(bar._kind_buttons.keys() == Builds.KINDS.keys() and bar._tier_buttons.keys() == Builds.TIERS, "it has every buildable and the 4 materials")
 	check(bar._kind_buttons.values().all(func(b): return b.focus_mode == Control.FOCUS_NONE), "its buttons don't take the arrow keys")
+	for b in bar._kind_buttons.values() + bar._tier_buttons.values():
+		var was: bool = b.button_pressed
+		b.set_pressed_no_signal(false)
+		var unpicked: Vector2 = b.get_minimum_size()
+		b.set_pressed_no_signal(true)
+		check(b.get_minimum_size() == unpicked, "a picked %s button needs no more room, so its name isn't cut off" % b.text)
+		b.set_pressed_no_signal(was)
 	check(main._map_bottom() == 720 - main.HUD_H - main.BuildBar.HEIGHT and main._camera.limit_bottom == main.H * main.TILE + main.HUD_H + main.BuildBar.HEIGHT, "the camera can show the bottom row above the build bar")
 	check(main.materials == {stone = 0, steel = 0, obsidian = 0}, "a new base has no materials")
 	main._build_hover = start
@@ -1772,14 +1782,14 @@ func check_building_rules(main) -> void:
 	# Picking on the bar: what it is and what it costs goes in the log.
 	bar._kind_buttons.campfire.pressed.emit()
 	check(bar.kind == "campfire" and bar._kind_buttons.campfire.button_pressed and not bar._kind_buttons.wall.button_pressed, "a click on the bar picks what to build")
-	check(main.log_lines.back() == "Campfire (10 wood): another campfire to sit by.", "the log says what it is and what it costs (%s)" % main.log_lines.back())
+	check(main.log_lines.back() == "Campfire (10 wood): another campfire to sit by (20 HP).", "the log says what it is and what it costs (%s)" % main.log_lines.back())
 	check(bar._tier_buttons.values().all(func(b): return b.disabled), "a campfire is always made of wood")
 	bar.pick_tier("stone")
 	check(bar.tier == "wood", "so no material can be picked for it")
 	bar._kind_buttons.gate.pressed.emit()
 	bar._tier_buttons.steel.pressed.emit()
 	check(bar.kind == "gate" and bar.tier == "steel" and bar._tier_buttons.steel.button_pressed and not bar._tier_buttons.steel.disabled, "then a steel gate")
-	check(main.log_lines.back() == "Steel gate (2 steel): you walk through it, enemies can't.", "the log says what that is (%s)" % main.log_lines.back())
+	check(main.log_lines.back() == "Steel gate (2 steel): you walk through it, enemies can't (80 HP).", "the log says what that is (%s)" % main.log_lines.back())
 	check(Builds.describe("spikes", "obsidian") == "Obsidian spikes (2 obsidian): hurt enemies that step on them (12 damage). You can walk on them.", "spikes say how much they hurt")
 	main.wood = 12
 	main.materials = {stone = 3, steel = 0, obsidian = 1}
@@ -2039,4 +2049,332 @@ func check_building_rules(main) -> void:
 	bar.pick_kind("wall")
 	bar.pick_tier("wood")
 	player.xp_to_next = xp_to_next
+	main.wood = 0
+
+
+## A depth 1 Goblin raider at `cell`, as if a raid brought it.
+func add_raider(main, cell: Vector2i):
+	var raider = add_goblin(main, cell)
+	raider.raider = true
+	raider.plot = main.NOWHERE
+	return raider
+
+
+## Kills every raider, as if you did, then that turn ends.
+func kill_raiders(main) -> void:
+	for e in main.enemies.duplicate():
+		if e.raider:
+			e.take_damage(e.hp)
+	main._refresh_hud()
+
+
+## The first line of the bar at the bottom.
+func hud_line(main) -> String:
+	return main._hud.text.get_slice("\n", 0)
+
+
+## How many materials a "Wave 2 beaten! +10 coins and 3 stone and 1 steel."
+## line gave.
+func prize_count(line: String) -> int:
+	var n := 0
+	for word in line.get_slice(" coins and ", 1).get_slice(". ", 0).split(" "):
+		if word.is_valid_int():
+			n += int(word)
+	return n
+
+
+## True if the raiders' map of the base (where they can go, and what each
+## tile costs them) is up to date with what's on it.
+func raid_map_ok(main) -> bool:
+	var area: Rect2i = main.map_rect().grow(1)
+	for x in range(area.position.x, area.end.x):
+		for y in range(area.position.y, area.end.y):
+			var c := Vector2i(x, y)
+			var cost: float = main._raid_cost(c)
+			if main._raid_astar.is_point_solid(c) != (cost == 0.0):
+				return false
+			if cost > 0.0 and main._raid_astar.get_point_weight_scale(c) != cost:
+				return false
+	return true
+
+
+## Raids: a totem you build calls one, and they never start on their own.
+## Raiders come in from just outside your land, wave after wave, straight at
+## you, and break the walls in their way. Beating a wave pays, the last one
+## patches your walls up, and dying in a raid ends the run.
+func check_raid_rules(main) -> void:
+	var player = main.player
+	var bar = main._build_bar
+	DirAccess.remove_absolute(main.base_save_path)
+	main.state = main.State.PLAYER_TURN
+	main.depth = 0
+	main.return_depth = 0
+	player.pending_levels = 0
+	var xp_to_next: int = player.xp_to_next
+	player.xp_to_next = 1000000  # no level-up screens in the way
+	var thorns: int = player.thorns
+	player.thorns = 0  # raiders only die when these checks say
+	player.revives = 0
+	player.poison_turns = 0
+	player.equip({})
+	player.hp = player.max_hp
+	main._new_floor()
+	clear_enemies(main)
+	var row := 10  # open ground from x = 1 to 29 in LAYOUT
+	main.wood = 100
+	main.materials = {stone = 20, steel = 20, obsidian = 20}
+
+	# Raiders come in on the ring of tiles just outside your land.
+	var ring: Dictionary = Raids.ring({}, main.map_rect())
+	check(ring.size() == 2 * (main.W + 2) + 2 * main.H, "the ring is the tiles just outside your base (%d)" % ring.size())
+	check(ring.has(Vector2i(-1, -1)) and ring.has(Vector2i(main.W, main.H)) and ring.has(Vector2i(5, -1)) and not ring.has(Vector2i.ZERO) and not ring.has(Vector2i(-2, 5)), "corners and all, but not your land, nor further out")
+	var with_east: Dictionary = Raids.ring({Vector2i(1, 0): open_plot()}, Rect2i(0, 0, 2 * main.W, main.H))
+	check(with_east.has(Vector2i(2 * main.W, 5)) and with_east.has(Vector2i(40, -1)) and not with_east.has(Vector2i(main.W, 5)), "it goes round land you bought")
+	var all_land := {}
+	for p in Base.PLOT_NAMES:
+		all_land[p] = open_plot()
+	var outside: Dictionary = Raids.ring(all_land, Rect2i(-main.W, -main.H, 3 * main.W, 3 * main.H))
+	check(outside.size() == 2 * (3 * main.W + 2) + 2 * 3 * main.H and outside.has(Vector2i(-main.W - 1, -main.H - 1)) and not outside.has(Vector2i(main.W, -1)), "with all 9 pieces of land, they come from outside its edge (%d)" % outside.size())
+
+	# What raiders break, and how much it takes.
+	check(Builds.max_hp("wall", "wood") == 20 and Builds.max_hp("wall", "obsidian") == 160 and Builds.max_hp("gate", "steel") == 80 and Builds.max_hp("barricade", "stone") == 20, "walls and gates have 20, 40, 80 and 160 HP by material, barricades half")
+	check(Builds.max_hp("totem", "") == 20 and Builds.max_hp("campfire", "") == 20 and Builds.max_hp("spikes", "obsidian") == 0, "totems and campfires you build have 20, and raiders walk over spikes")
+	var house_wall := Vector2i(Base.LAYOUT[2].find("#"), 2)
+	check(main._breakable(house_wall) and main._wall_max_hp(house_wall) == 20 and main._wall_name(house_wall) == "wooden wall", "the base's own walls are wooden walls to raiders")
+	var first_fire := Vector2i(Base.LAYOUT[11].find("f"), 11)
+	var a_tree := Vector2i(Base.LAYOUT[0].find("T"), 0)
+	check(not main._breakable(first_fire) and not main._breakable(a_tree) and not main._breakable(Vector2i(5, row)), "but not the first campfire, trees or open ground")
+
+	# The totem: 10 wood, and raids only ever start from it.
+	check(bar._kind_buttons.has("totem") and Builds.describe("totem", "wood") == "Totem (10 wood): walk into it to call a raid on your base (20 HP).", "the totem is on the build bar (%s)" % Builds.describe("totem", "wood"))
+	bar.pick_kind("totem")
+	var totem := Vector2i(15, row)
+	check(main._build_at(totem) and main.built[totem] == {kind = "totem", tier = ""} and not main.floor_cells.has(totem) and main.astar.is_point_solid(totem) and main.wood == 90, "a totem costs 10 wood and stands in the way")
+	check(main._land_color(totem) == Builds.COLORS.wood and main._land_summary().plots[Base.HOME].picture != null, "it's on the campfire's map of your land")
+	player.place(totem + Vector2i.LEFT)
+	for i in 30:
+		press(main, KEY_SPACE)
+	check(main.raid_wave == 0 and main.enemies.is_empty(), "raids never start on their own")
+	var turn_before: int = main.turn
+	press(main, KEY_RIGHT)
+	check(main.raid_wave == 0 and main.log_lines.back().begins_with("Walk into the totem again to call a raid: 3 waves"), "walking into the totem once says what it does (%s)" % main.log_lines.back())
+	press(main, KEY_SPACE)
+	press(main, KEY_RIGHT)
+	check(main.raid_wave == 0, "after a turn in between, it asks again")
+	turn_before = main.turn
+	player.shield_turns = 1000  # nothing hurts you while these checks run
+	press(main, KEY_RIGHT)
+	check(main.raid_wave == 1 and main.turn == turn_before and main.raid_strength == player.level, "walking into it again calls a raid, with no turn used")
+	var raiders: Array = main.enemies.filter(func(e): return e.raider)
+	check(raiders.size() == Raids.WAVES[0] and raiders.all(func(e): return Base.tile(e.grid_pos, main.land) == "" and main._raid_ring.has(e.grid_pos)), "wave 1 is %d raiders, just outside your land (%s)" % [Raids.WAVES[0], raiders.map(func(e): return e.grid_pos)])
+	main._update_fov()  # as after a turn: they show outside your land too
+	check(raiders.all(func(e): return main._dist(e.grid_pos, player.grid_pos) >= Raids.SPAWN_DIST and e.stat_depth == player.level and e.visible), "far from you, as strong as on the depth of your level, and shown")
+	check(main.log_lines.back() == "The totem roars! Wave 1 of 3: 3 raiders are coming from outside your land.", "the log says so (%s)" % main.log_lines.back())
+	check(hud_line(main).contains("   Raid: wave 1/3, 3 left"), "and the bar (%s)" % hud_line(main))
+	press(main, KEY_RIGHT)
+	check(main.log_lines.back() == "The raid is already on." and main.enemies.size() == Raids.WAVES[0], "the totem calls one raid at a time")
+	main._save_base()
+	check(Base.load_changes(main.base_save_path).enemies.is_empty(), "raiders aren't saved with your base")
+	var stood: Vector2i = player.grid_pos
+	var strength: int = main.raid_strength
+	player.place(Vector2i(1, row))  # by the west edge, where lots of the ring is close
+	main.raid_strength = 20
+	var more := []
+	for i in 10:
+		var had: int = main.enemies.size()
+		main._spawn_wave()
+		more.append_array(main.enemies.slice(had))
+	check(more.size() == 10 * Raids.WAVES[0] and more.all(func(e): return main._dist(e.grid_pos, player.grid_pos) >= Raids.SPAWN_DIST), "they come in at least %d steps away, even when you're by the edge" % Raids.SPAWN_DIST)
+	check(more.any(func(e): return e.elite), "and from level 9 some are elites")
+	for e in more:
+		main.enemies.erase(e)
+		e.free()
+	player.place(stood)
+	main.raid_strength = strength
+
+	# They know where you are, and come straight at you.
+	var far := 0
+	for e in raiders:
+		far += main._dist(e.grid_pos, player.grid_pos)
+	for i in 6:
+		press(main, KEY_SPACE)
+	var near := 0
+	for e in raiders:
+		near += main._dist(e.grid_pos, player.grid_pos)
+	check(near < far - 6, "raiders come straight at you from far away (%d steps to go, from %d)" % [near, far])
+	for i in 40:
+		if raiders.all(func(e): return Base.tile(e.grid_pos, main.land) != ""):
+			break
+		press(main, KEY_SPACE)
+	check(raiders.all(func(e): return Base.tile(e.grid_pos, main.land) != ""), "and come onto your land (%s)" % [raiders.map(func(e): return e.grid_pos)])
+
+	# No campfire and no portal in a raid, and building takes a turn.
+	var fire := first_fire
+	player.place(fire + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	check(main.state == main.State.PLAYER_TURN and not main._campfire_ui.visible and main.log_lines.back() == "No time to sit by the fire: it's a raid!", "no sitting by the fire in a raid")
+	var portal: Vector2i = main.stairs
+	player.place(portal + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	check(main.depth == 0 and player.grid_pos == portal + Vector2i.LEFT and main.log_lines.back() == "The portal won't open during a raid.", "and no going down the portal")
+	bar.pick_kind("wall")
+	bar.pick_tier("wood")
+	var spot := Vector2i(26, 12)
+	turn_before = main.turn
+	check(main._build_at(spot) and main.turn == turn_before + 1, "building takes a turn in a raid")
+	check(raid_map_ok(main), "and raiders know about it")
+	check(main._build_at(spot) and main.turn == turn_before + 2 and main.floor_cells.has(spot), "and so does taking it down")
+
+	# A raider killed outside your land drops nothing there: it's yours.
+	var out_there = add_raider(main, Vector2i(-1, row))
+	out_there.make_elite()  # always a coin
+	var coins: int = player.coins
+	out_there.take_damage(out_there.hp)
+	check(player.coins == coins + 1 and not main.coins.has(Vector2i(-1, row)) and not main.loot.has(Vector2i(-1, row)), "a raider killed outside your land drops its coin straight to you")
+	var had_stock: int = main.materials.values().reduce(func(a, b): return a + b)
+	for i in 100:  # until one drops something
+		out_there = add_raider(main, Vector2i(-1, row))
+		out_there.take_damage(out_there.hp)
+		if main.materials.values().reduce(func(a, b): return a + b) > had_stock or main.loot.has(Vector2i(-1, row)):
+			break
+	check(main.materials.values().reduce(func(a, b): return a + b) > had_stock and not main.loot.has(Vector2i(-1, row)), "and the materials it drops go straight into your base")
+
+	# Beating a wave pays, then the next one comes after a break.
+	coins = player.coins
+	var stock: int = main.materials.values().reduce(func(a, b): return a + b)
+	kill_raiders(main)
+	check(main.raid_break == Raids.BREAK and player.coins == coins + Raids.COINS and main.materials.values().reduce(func(a, b): return a + b) == stock + Raids.MATERIALS, "wave 1 beaten: +%d coins and %d materials (%d coins, %s)" % [Raids.COINS, Raids.MATERIALS, player.coins, main.materials])
+	check(main.log_lines.back().begins_with("Wave 1 beaten! +5 coins and ") and main.log_lines.back().ends_with(". Wave 2 comes in 5 turns."), "the log says what you got (%s)" % main.log_lines.back())
+	check(Base.load_changes(main.base_save_path).materials == main.materials, "the materials are saved")
+	check(hud_line(main).contains("   Raid: wave 2/3 in 5 turns"), "the bar counts down to the next wave (%s)" % hud_line(main))
+	press(main, KEY_SPACE)  # the turn they were beaten on
+	check(hud_line(main).contains("in 5 turns"), "it starts counting on the next turn (%s)" % hud_line(main))
+	for i in Raids.BREAK - 1:
+		press(main, KEY_SPACE)
+	check(main.raid_wave == 1 and main.enemies.is_empty() and hud_line(main).contains("   Raid: wave 2/3 in 1 turn   "), "nobody comes during the break (%s)" % hud_line(main))
+	press(main, KEY_SPACE)
+	raiders = main.enemies.filter(func(e): return e.raider)
+	check(main.raid_wave == 2 and main.raid_break == 0 and raiders.size() == Raids.WAVES[1] and main.log_lines.back() == "Wave 2 of 3: 5 raiders are coming!", "then wave 2 comes: %d raiders (%s)" % [Raids.WAVES[1], main.log_lines.back()])
+	kill_raiders(main)
+	check(main.log_lines.back().begins_with("Wave 2 beaten! +10 coins and ") and prize_count(main.log_lines.back()) == 2 * Raids.MATERIALS, "wave 2 gives %d materials (%s)" % [2 * Raids.MATERIALS, main.log_lines.back()])
+	for i in Raids.BREAK + 1:
+		press(main, KEY_SPACE)
+	check(main.raid_wave == 3 and main.enemies.size() == Raids.WAVES[2], "and wave 3: %d raiders" % Raids.WAVES[2])
+	coins = player.coins
+	var held: int = main.stats.raids
+	main.wall_damage[house_wall] = 7
+	kill_raiders(main)
+	var paid: int = player.coins - coins  # the raid's coins, and the raiders' own (killed outside your land, they're yours)
+	check(main.raid_wave == 0 and paid >= 3 * Raids.COINS and paid <= 3 * Raids.COINS + Raids.WAVES[2] and main.wall_damage.is_empty() and main.stats.raids == held + 1, "beating the last wave ends the raid, pays %d coins and patches the walls up (%d)" % [3 * Raids.COINS, paid])
+	check(main.log_lines.back().begins_with("You held off the raid! +15 coins and ") and main.log_lines.back().ends_with(". Your walls are patched up."), "the log says so (%s)" % main.log_lines.back())
+	check(prize_count(main.log_lines.back()) == 3 * Raids.MATERIALS, "wave 3 gives %d materials" % (3 * Raids.MATERIALS))
+	check(Stats.load_saved().raids == held + 1, "Stories counts the raids you held off")
+	check(not hud_line(main).contains("Raid"), "and the bar stops showing it")
+
+	# Raiders break what's in their way, the weakest way in: here a wooden
+	# gate rather than the stone walls round you. What they break is lost.
+	var you := Vector2i(5, row)
+	player.place(you)
+	main.coins.clear()  # what the raiders dropped, so nothing's in the way of building
+	main.loot.clear()
+	bar.pick_tier("stone")
+	for c in [you + Vector2i.LEFT, you + Vector2i.UP, you + Vector2i.DOWN]:
+		check(main._build_at(c), "a stone wall next to you at %s" % c)
+	bar.pick_kind("gate")
+	bar.pick_tier("wood")
+	var gate := you + Vector2i.RIGHT
+	check(main._build_at(gate), "and a wooden gate")
+	main._start_raid()
+	clear_enemies(main)
+	var raider = add_raider(main, you + Vector2i(4, 0))
+	var wood: int = main.wood
+	var map_ok := true
+	for i in 30:
+		if not main.built.has(gate):
+			break
+		press(main, KEY_SPACE)
+		map_ok = map_ok and raid_map_ok(main)
+	check(not main.built.has(gate) and main.floor_cells.has(gate) and not main.astar.is_point_solid(gate), "a raider breaks a wooden gate in its way")
+	check(map_ok, "every hit makes it quicker to break, for raiders' paths, until it's gone")
+	check(main.log_lines.has("Goblin breaks the wooden gate!") and main.wood == wood, "the log says so, and its wood is lost (%s)" % [main.log_lines])
+	check([you + Vector2i.LEFT, you + Vector2i.UP, you + Vector2i.DOWN].all(func(c): return main.built.has(c) and not main.wall_damage.has(c)), "the stone walls weren't touched")
+	check(not Base.load_changes(main.base_save_path).built.has(gate), "the broken gate is saved")
+	press(main, KEY_SPACE)
+	press(main, KEY_SPACE)
+	check(raider.grid_pos == gate and main.log_lines.any(func(l): return l.begins_with("Stone Skin blocks Goblin")), "then it comes at you (%s)" % [main.log_lines])
+
+	# A wall that's quick to walk round, they walk round. A hit wall shows its
+	# HP, and taking it down still gives all of it back.
+	clear_enemies(main)
+	player.place(Vector2i(20, row))
+	var wall := Vector2i(17, row)
+	bar.pick_kind("wall")
+	main._build_at(wall)
+	raider = add_raider(main, Vector2i(14, row))
+	for i in 8:
+		press(main, KEY_SPACE)
+	check(main.wall_damage.is_empty() and main._dist(raider.grid_pos, player.grid_pos) == 1, "a raider walks round a wall with a way round it (%s)" % raider.grid_pos)
+	main.wall_damage[wall] = 5
+	check(main._wall_hp(wall) == 15, "a hit wall has HP left (%d)" % main._wall_hp(wall))
+	wood = main.wood
+	main._build_at(wall)
+	check(not main.built.has(wall) and not main.wall_damage.has(wall) and main.wood == wood + 1, "taking it down gives all its wood back")
+
+	# Raiders walk over spikes, which hurt them, and wait behind each other.
+	clear_enemies(main)
+	bar.pick_kind("spikes")
+	bar.pick_tier("stone")
+	var spikes := Vector2i(18, row)
+	check(main._build_at(spikes) and not main._breakable(spikes), "raiders don't break spikes")
+	raider = add_raider(main, spikes + Vector2i.LEFT)
+	var behind = add_raider(main, spikes + Vector2i(-2, 0))
+	var hp: int = raider.hp
+	press(main, KEY_SPACE)
+	check(raider.grid_pos == spikes and raider.hp == hp - Builds.SPIKE_DAMAGE.stone, "they walk over spikes, and get hurt (%d of %d HP)" % [raider.hp, hp])
+	check(behind.grid_pos == spikes + Vector2i(-2, 0) or behind.grid_pos == spikes + Vector2i.LEFT, "one at a time")
+	clear_enemies(main)
+	player.place(Vector2i(20, row))
+	var front = add_raider(main, Vector2i(21, row))
+	behind = add_raider(main, Vector2i(22, row))
+	press(main, KEY_SPACE)
+	check(behind.grid_pos == Vector2i(22, row) and front.grid_pos == Vector2i(21, row), "a raider waits behind another rather than stepping onto it")
+
+	# Archers shoot only from your land: outside it, they walk in first. But a
+	# raider right next to you hits you, even from outside your land.
+	clear_enemies(main)
+	var edge := Vector2i(0, 4)  # open ground on the west edge of LAYOUT
+	check(Base.LAYOUT[4].begins_with("...."), "open ground along the west edge, for these checks")
+	player.place(edge + Vector2i(3, 0))
+	var archer := Enemy.new()
+	archer.setup(Enemy.KINDS.filter(func(k): return k.name == "Archer")[0], 1)
+	archer.raider = true
+	archer.plot = main.NOWHERE
+	main._add_enemy(archer, edge + Vector2i.LEFT)
+	press(main, KEY_SPACE)
+	check(archer.grid_pos == edge, "an archer outside your land walks in rather than shooting (%s)" % archer.grid_pos)
+	main.log_lines.clear()
+	press(main, KEY_SPACE)
+	check(archer.grid_pos == edge and main.log_lines.any(func(l): return l.contains("Archer")), "then shoots from there (%s)" % [main.log_lines])
+	clear_enemies(main)
+	player.place(edge)
+	add_raider(main, edge + Vector2i.LEFT)
+	main.log_lines.clear()
+	press(main, KEY_SPACE)
+	check(main.log_lines.any(func(l): return l.contains("Goblin")), "a raider next to you hits you from outside your land (%s)" % [main.log_lines])
+
+	# Dying in a raid ends the run, like any death.
+	player.shield_turns = 0
+	player.take_damage(player.hp)
+	check(main.state == main.State.DEAD and main.log_lines.back().begins_with("You died in a raid on your base"), "dying in a raid ends your run (%s)" % main.log_lines.back())
+	main.state = main.State.PLAYER_TURN
+	player.hp = player.max_hp
+	main._new_floor()
+	check(main.raid_wave == 0 and main.enemies.is_empty() and main.wall_damage.is_empty(), "back home, the raid is gone")
+
+	DirAccess.remove_absolute(main.base_save_path)
+	main._new_floor()
+	bar.pick_kind("wall")
+	bar.pick_tier("wood")
+	player.xp_to_next = xp_to_next
+	player.thorns = thorns
 	main.wood = 0

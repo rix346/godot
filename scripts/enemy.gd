@@ -29,6 +29,7 @@ const GOLD := Color(1.0, 0.84, 0.3)
 var kind_name := ""  # its name in KINDS, so enemies on your land can be saved (bosses have none)
 var stat_depth := 1  # the depth its stats are for (see setup)
 var plot := Vector2i.ZERO  # in your base: the plot of land it came with (see base.gd)
+var raider := false  # in your base: came with a raid (see raids.gd). Raiders aren't saved with the base.
 var xp_value := 1
 var actions := 1
 var attack_range := 1

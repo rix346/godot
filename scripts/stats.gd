@@ -6,7 +6,7 @@ const SAVE_PATH := "user://dungeons_to_the_bottom_stats.json"  # every itch.io b
 ## Everything that's counted, and what it starts at. The best_ ones keep the
 ## best of any run. `last` is how the last run ended: {depth, level, kills, turns, by}.
 const START := {
-	runs = 0, kills = 0, bosses = 0, coins = 0, wishes = 0, trees = 0, burned = 0,
+	runs = 0, kills = 0, bosses = 0, raids = 0, coins = 0, wishes = 0, trees = 0, burned = 0,
 	best_depth = 0, best_level = 1, best_kills = 0, best_turns = 0, last = {},
 }
 
