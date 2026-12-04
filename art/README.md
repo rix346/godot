@@ -18,10 +18,15 @@ Anything without a file is drawn as a coloured square with a letter.
 | `well.png` | the wishing well, drawn on top of the floor so transparency works, and darker once you've made your wish (until it exists, a ring of stones around blue water) |
 | `wish_challenge.png`, `wish_boss_madness.png`, `wish_loud_steps.png` | icons on the wish cards at the well (32x32, drawn at 2x, like the weapon icons) |
 | `base_floor.png`, `base_wall.png` | ground and walls in your base (until they exist, green grass and brown walls) |
-| `tree.png`, `campfire.png` | trees and the campfire in your base, drawn on top of `base_floor.png` (so transparency works) |
+| `tree.png`, `campfire.png` | trees and campfires in your base (the first one and the ones you build), drawn on top of `base_floor.png` (so transparency works) |
+| `rock.png`, `ore.png` | rocks (for stone) and ore (for steel) on land you buy, drawn on top of `base_floor.png` (until they exist, grey boulders, and darker ones with bits of steel in them for ore) |
 | `campfire_stories.png`, `campfire_burn.png`, `campfire_land.png` | pictures on the campfire's three cards: Stories, Burn cards and Base upgrades (32x32, drawn at 2x, like the weapon icons) |
 | `water.png` | the pond in your base |
 | `portal.png` | the portal in your base that leads down to depth 1, drawn on top of `base_floor.png` (until it exists, a purple ring) |
+| `spawn_point.png` | the spot in your base where you appear, drawn on top of `base_floor.png` (until it exists, a faint ring) |
+| `wood.png`, `stone.png`, `steel.png`, `obsidian.png` | materials: icons on the build bar's buttons, and stone, steel and obsidian lying on the floor, drawn at half size (16x16) like coins (until they exist, the bar's buttons have no picture, and on the floor they're small gems in the material's colour) |
+| `wall_stone.png`, `wall_steel.png`, `wall_obsidian.png` | walls you build (a wooden wall uses `base_wall.png`) |
+| `gate_<material>.png`, `spikes_<material>.png`, `barricade_<material>.png` (`gate_wood.png`, `spikes_obsidian.png`, ...) | gates, spikes and barricades you build, in `wood`, `stone`, `steel` and `obsidian`. Like the walls you build, they're drawn on top of `base_floor.png`, so transparency works (until they exist, simple shapes in the material's colour) |
 | `cow.png` | the Cow, the boss of every 5th depth (until it exists, a white square with a `C`). Boss caves use `floor.png`, `wall.png` and `stairs.png` (or the `_1` versions) |
 | `rat.png`, `bat.png`, `goblin.png`, `archer.png`, `orc.png`, `brute.png`, `wraith.png`, `spider.png`, `knight.png` | enemies (name from `KINDS` in `scripts/enemy.gd`, lowercase) |
 

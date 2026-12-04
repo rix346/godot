@@ -1,0 +1,120 @@
+extends PanelContainer
+## The build bar over the bottom of the map in your base (see main.gd). Pick
+## what a click on the map builds (Builds.KINDS), and what walls, gates,
+## spikes and barricades are made of (Builds.TIERS). The material buttons
+## show how much of each you have. It's mouse only: the number keys stay for
+## your skills.
+
+signal picked(kind: String, tier: String)
+signal hovered  # the mouse came onto the bar, so it's off the map
+
+const Builds := preload("res://scripts/builds.gd")
+const HEIGHT := 44
+const SHORT_NAMES := {spawn = "Spawn"}  # names too long for their button
+const GOLD := Color(1.0, 0.84, 0.3)
+
+var kind := "wall"
+var tier := "wood"
+var _kind_buttons := {}
+var _tier_buttons := {}
+
+
+func _init() -> void:
+	# Clicks between the buttons fall through to main.gd, which skips them
+	# there, so they never build on the map under the bar.
+	mouse_filter = Control.MOUSE_FILTER_PASS
+	mouse_entered.connect(func(): hovered.emit())
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.08, 0.07, 0.06, 0.85)
+	bg.border_color = Color(0.45, 0.36, 0.25)
+	bg.border_width_top = 2
+	bg.set_content_margin_all(5)
+	bg.content_margin_left = 8
+	bg.content_margin_right = 8
+	add_theme_stylebox_override("panel", bg)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	row.mouse_filter = Control.MOUSE_FILTER_PASS
+	add_child(row)
+	var kinds := ButtonGroup.new()
+	for k in Builds.KINDS:
+		var b := _button(SHORT_NAMES.get(k, Builds.KINDS[k].name), kinds)
+		b.pressed.connect(pick_kind.bind(k))
+		row.add_child(b)
+		_kind_buttons[k] = b
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gap.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.add_child(gap)
+	var tiers := ButtonGroup.new()
+	for t in Builds.TIERS:
+		var b := _button(t.capitalize(), tiers)
+		b.tooltip_text = Builds.SOURCES[t]
+		var path := "res://art/%s.png" % t
+		if ResourceLoader.exists(path):
+			b.icon = load(path)
+			b.expand_icon = true
+		b.pressed.connect(pick_tier.bind(t))
+		row.add_child(b)
+		_tier_buttons[t] = b
+	_show_pick()
+
+
+## A toggle button in `group`. It never takes the keyboard focus, so the
+## arrow keys and Space keep moving you after a click on the bar.
+func _button(text: String, group: ButtonGroup) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.toggle_mode = true
+	b.button_group = group
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 13)
+	b.add_theme_color_override("font_pressed_color", GOLD)
+	b.add_theme_color_override("font_hover_pressed_color", GOLD)
+	var on := StyleBoxFlat.new()
+	on.bg_color = Color(0.22, 0.17, 0.1)
+	on.border_color = GOLD
+	on.set_border_width_all(2)
+	on.set_content_margin_all(5)
+	on.content_margin_left = 8
+	on.content_margin_right = 8
+	b.add_theme_stylebox_override("pressed", on)
+	b.add_theme_stylebox_override("hover_pressed", on)
+	b.mouse_entered.connect(func(): hovered.emit())
+	return b
+
+
+## Picks what a click builds. Walls, gates, spikes and barricades are made
+## of the picked material; the rest always cost wood.
+func pick_kind(k: String) -> void:
+	kind = k
+	_show_pick()
+	picked.emit(kind, tier)
+
+
+## Picks the material for walls, gates, spikes and barricades.
+func pick_tier(t: String) -> void:
+	if not Builds.KINDS[kind].tiered:
+		_show_pick()
+		return
+	tier = t
+	_show_pick()
+	picked.emit(kind, tier)
+
+
+## The picked buttons pressed, the material buttons only usable for things
+## made of them (the rest always cost wood), and each button's tooltip.
+func _show_pick() -> void:
+	var tiered: bool = Builds.KINDS[kind].tiered
+	for k in _kind_buttons:
+		_kind_buttons[k].set_pressed_no_signal(k == kind)
+		_kind_buttons[k].tooltip_text = Builds.describe(k, tier)
+	for t in _tier_buttons:
+		_tier_buttons[t].set_pressed_no_signal(tiered and t == tier)
+		_tier_buttons[t].disabled = not tiered
+
+
+## Shows how much of each material you have on its button.
+func show_stock(wood: int, materials: Dictionary) -> void:
+	for t in _tier_buttons:
+		_tier_buttons[t].text = "%s %d" % [t.capitalize(), wood if t == "wood" else materials.get(t, 0)]
