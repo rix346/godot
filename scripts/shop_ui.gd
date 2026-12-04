@@ -1,7 +1,8 @@
 extends "res://scripts/level_up_ui.gd"
 ## Shop overlay: the shopkeeper's cards, bought with coins by click or keys
 ## 1-3. R or Reroll swaps the cards for new ones, Esc or Leave closes it.
-## main.gd takes the coins, applies the card and rolls the new cards.
+## main.gd takes the coins, applies the card and rolls the new cards, and
+## sets free_reroll when Lucky Coin makes the next reroll free.
 ## Reuses the card look from level_up_ui.gd.
 
 signal bought(card: Dictionary, price: int)
@@ -13,6 +14,7 @@ const REROLL_PRICE := 5
 const RED := Color(1.0, 0.45, 0.4)
 
 var _player
+var free_reroll := false  # Lucky Coin: the next reroll costs nothing (main.gd sets it)
 var _stock: Array = []  # this floor's shop: [{card, sold}], kept by main.gd
 var _buttons: Array[Button] = []
 var _wallet: HBoxContainer
@@ -58,7 +60,8 @@ func _rebuild() -> void:
 		child.queue_free()
 	_fill_coin_row(_wallet, "You have %d" % _player.coins, 20, GOLD)
 	_cards = _stock.map(func(item): return item.card)
-	_reroll.add_theme_color_override("font_color", Color(0.85, 0.85, 0.85) if _player.coins >= REROLL_PRICE else RED)
+	_reroll.text = "Reroll for free  [R]" if free_reroll else "Reroll for %d coins  [R]" % REROLL_PRICE
+	_reroll.add_theme_color_override("font_color", Color(0.85, 0.85, 0.85) if free_reroll or _player.coins >= REROLL_PRICE else RED)
 	_buttons.clear()
 	for i in _stock.size():
 		var item: Dictionary = _stock[i]
@@ -159,14 +162,15 @@ func _pick(i: int) -> void:
 	_rebuild()
 
 
-## Pays REROLL_PRICE for 3 new cards (main.gd rolls them into the stock).
+## Pays REROLL_PRICE (or nothing, with a free reroll) for 3 new cards
+## (main.gd rolls them into the stock).
 func _try_reroll() -> void:
 	if not visible:
 		return
-	if _player.coins < REROLL_PRICE:
+	if not free_reroll and _player.coins < REROLL_PRICE:
 		_flash_wallet()
 		return
-	rerolled.emit(REROLL_PRICE)
+	rerolled.emit(0 if free_reroll else REROLL_PRICE)
 	_rebuild()
 
 

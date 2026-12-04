@@ -2,8 +2,21 @@ extends RefCounted
 ## Card pool offered on level-up. To add a card: add an entry to POOL and a
 ## branch in apply() and remove() (passives) or in main.gd's _use_skill() (skills).
 ## max_stacks is how many times a card can be picked; -1 means no limit.
+## Some passives need nothing in apply(): main.gd reads how many copies you
+## hold (player.stacks()) times their number below.
 
 const RARITY_WEIGHTS := {common = 60, rare = 30, epic = 10, legendary = 3}
+## What each copy of these passives adds (see main.gd for where they count).
+const SCAVENGER := 0.1  # chance that an enemy drops a coin (9 copies: every enemy always does)
+const PROSPECTOR := 0.1  # chance that an enemy drops a material (8 copies: always, from 25%)
+const LUMBERJACK := 1  # wood from every tree you chop
+const QUICK_FEET := 0.05  # chance to dodge a hit
+const DEEP_BREATH := 0.1  # share of your max HP the stairs heal, on top of main.gd's DESCEND_HEAL (7 copies: all of it)
+const THICK_SKULL := 3  # max HP, and you heal to full when you pick it
+const BULLY := 2  # damage to enemies with less HP than you
+const LUCKY_COIN := 0.1  # chance that the shop's next reroll is free
+const EXECUTIONER_BELOW := 0.25  # Executioner: double damage to enemies below this share of their max HP
+
 const RARITY_COLORS := {
 	common = Color(0.8, 0.8, 0.8),
 	rare = Color(0.4, 0.65, 1.0),
@@ -23,6 +36,24 @@ const POOL := [
 		desc = "+15% chance to deal double damage."},
 	{id = "quick_study", name = "Quick Study", type = "passive", rarity = "common", max_stacks = 3,
 		desc = "+25% XP from kills."},
+	{id = "scavenger", name = "Scavenger", type = "passive", rarity = "common", max_stacks = 9,
+		desc = "+10% chance that enemies drop a coin."},
+	{id = "prospector", name = "Prospector", type = "passive", rarity = "common", max_stacks = 8,
+		desc = "+10% chance that enemies drop stone, steel or obsidian."},
+	{id = "lumberjack", name = "Lumberjack", type = "passive", rarity = "common", max_stacks = 3,
+		desc = "+1 wood from every tree you chop."},
+	{id = "antidote", name = "Antidote", type = "passive", rarity = "common", max_stacks = 1,
+		desc = "Poison lasts half as long."},
+	{id = "quick_feet", name = "Quick Feet", type = "passive", rarity = "common", max_stacks = 3,
+		desc = "5% chance to dodge a hit."},
+	{id = "deep_breath", name = "Deep Breath", type = "passive", rarity = "common", max_stacks = 7,
+		desc = "The stairs heal 10% more of your max HP."},
+	{id = "thick_skull", name = "Thick Skull", type = "passive", rarity = "common", max_stacks = -1,
+		desc = "+3 max HP and heal to full."},
+	{id = "bully", name = "Bully", type = "passive", rarity = "common", max_stacks = -1,
+		desc = "+2 damage to enemies with less HP than you."},
+	{id = "lucky_coin", name = "Lucky Coin", type = "passive", rarity = "common", max_stacks = 10,
+		desc = "10% chance that the shop's next reroll is free."},
 	{id = "vampiric", name = "Vampiric Fangs", type = "passive", rarity = "rare", max_stacks = 3,
 		desc = "Heal 1 HP every time you hit."},
 	{id = "second_wind", name = "Second Wind", type = "passive", rarity = "rare", max_stacks = 3,
@@ -31,6 +62,8 @@ const POOL := [
 		desc = "Take 1 less damage from every hit (min 1)."},
 	{id = "berserker", name = "Berserker", type = "passive", rarity = "rare", max_stacks = 2,
 		desc = "+50% damage while below half HP."},
+	{id = "executioner", name = "Executioner", type = "passive", rarity = "rare", max_stacks = 1,
+		desc = "Double damage to enemies below 25% HP."},
 	{id = "bloodlust", name = "Bloodlust", type = "passive", rarity = "epic", max_stacks = 3,
 		desc = "Heal 3 HP on every kill."},
 	{id = "glass_cannon", name = "Glass Cannon", type = "passive", rarity = "epic", max_stacks = 2,
@@ -52,6 +85,10 @@ const POOL := [
 		desc = "Restore 40% of max HP."},
 	{id = "stone_skin", name = "Stone Skin", type = "skill", rarity = "rare", cooldown = 9, max_stacks = 3,
 		desc = "Block all damage for the next 2 enemy turns."},
+	{id = "dash", name = "Dash", type = "skill", rarity = "rare", cooldown = 5, max_stacks = 3,
+		desc = "Pick a direction, then jump up to 3 tiles that way, even over enemies."},
+	{id = "bear_trap", name = "Bear Trap", type = "skill", rarity = "rare", cooldown = 6, max_stacks = 3,
+		desc = "Set a trap where you stand. The first enemy to step on it is stuck for 3 turns."},
 	{id = "chain_lightning", name = "Chain Lightning", type = "skill", rarity = "epic", cooldown = 6, max_stacks = 3,
 		desc = "Zap the nearest enemy, then jump to 2 more nearby, for attack damage each."},
 	{id = "break_wall", name = "Break Wall", type = "skill", rarity = "legendary", cooldown = 4, max_stacks = 3,
@@ -173,6 +210,9 @@ static func apply(player, card: Dictionary) -> void:
 			player.attack += 5
 			player.max_hp += 10
 			player.heal(10)
+		"thick_skull":
+			player.max_hp += THICK_SKULL
+			player.heal(player.max_hp)
 		"glass_cannon":
 			player.attack += 3
 			player.max_hp = max(5, player.max_hp - 5)
@@ -231,6 +271,8 @@ static func remove(player, card: Dictionary) -> void:
 		"titans_grip":
 			player.attack -= 5
 			player.max_hp -= 10
+		"thick_skull":
+			player.max_hp -= THICK_SKULL
 		"glass_cannon":
 			player.attack -= 3
 			player.max_hp += 5

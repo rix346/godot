@@ -44,7 +44,7 @@ func setup_boss(depth: int) -> void:
 	load_art("cow")
 
 
-func coin_drop() -> int:
+func coin_drop(_bonus := 0.0) -> int:
 	return COINS
 
 

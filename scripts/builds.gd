@@ -149,11 +149,12 @@ static func list(pile: Dictionary) -> String:
 
 
 ## What an enemy drops when it dies, as {material: count}, or {} for nothing.
-## `depth` is the depth its strength is from. A boss always drops obsidian.
-static func roll_drop(depth: int, boss := false) -> Dictionary:
+## `depth` is the depth its strength is from, and `bonus` is added to
+## DROP_CHANCE (Prospector cards). A boss always drops obsidian.
+static func roll_drop(depth: int, boss := false, bonus := 0.0) -> Dictionary:
 	if boss:
 		return {obsidian = BOSS_OBSIDIAN}
-	if randf() >= DROP_CHANCE:
+	if randf() >= DROP_CHANCE + bonus:
 		return {}
 	var m := roll_material(depth)
 	return {m: 1} if m != "" else {}
