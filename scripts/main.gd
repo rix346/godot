@@ -6,7 +6,8 @@ extends Node2D
 ## Depth 0 is your base (see base.gd): every run starts there, and a light
 ## hook can take you back up to it in the middle of a run. You build there
 ## with the build bar (see builds.gd), and a totem you build calls a raid on
-## it (see raids.gd).
+## it (see raids.gd). You farm there too: plant seeds, cook what you harvest
+## at a crafting table, and eat it in the dungeon (see farm.gd).
 
 const Base := preload("res://scripts/base.gd")
 const Unit := preload("res://scripts/unit.gd")
@@ -25,6 +26,9 @@ const CampfireUI := preload("res://scripts/campfire_ui.gd")
 const Builds := preload("res://scripts/builds.gd")
 const BuildBar := preload("res://scripts/build_bar.gd")
 const Raids := preload("res://scripts/raids.gd")
+const Farm := preload("res://scripts/farm.gd")
+const CraftingUI := preload("res://scripts/crafting_ui.gd")
+const FarmerUI := preload("res://scripts/farmer_ui.gd")
 
 const W := 30  # the screen is W x H tiles, and so are most floors
 const H := 18
@@ -70,9 +74,10 @@ const LAND_COLORS := {
 	floor = Color(0.3, 0.46, 0.26), wall = Color(0.45, 0.34, 0.23), tree = Color(0.11, 0.32, 0.14),
 	water = Color(0.17, 0.4, 0.75), campfire = Color(1, 0.55, 0.15), portal = Color(0.65, 0.45, 1),
 	enemy = Color(1, 0.3, 0.25), rock = Color(0.56, 0.56, 0.58), ore = Color(0.33, 0.36, 0.43),
+	field = Color(0.47, 0.33, 0.18),
 }
 
-enum State { PLAYER_TURN, LEVEL_UP, DEAD, SHOP, PICKER, WELL, CAMPFIRE }
+enum State { PLAYER_TURN, LEVEL_UP, DEAD, SHOP, PICKER, WELL, CAMPFIRE, CRAFTING, FARMER }
 const _SEQ := [51, 59, 41, 49, 60, 53, 40, 50, 63, 54, 42, 97]
 
 var state := State.PLAYER_TURN
@@ -164,6 +169,19 @@ var _raid_ring := {}  # in a raid: the tiles just outside your land, where raide
 var _raid_astar := AStarGrid2D.new()  # in a raid: raiders' paths, through walls when that's quicker
 var _break_from := 0  # the turn the last wave was beaten: the break starts counting after it
 var _totem_asked := false  # you walked into a totem: walking into it again calls a raid
+var planted := {}  # in the base: Vector2i -> {seed, grown} for what you planted (see farm.gd)
+var seeds := Farm.none(Farm.SEEDS)  # seeds you have, kept in your base. Saved with it.
+var crops := Farm.none(Farm.CROPS)  # crops you harvested, kept in your base. Saved with it.
+var food := Farm.none(Farm.FOODS)  # food you cooked: it goes with you into the dungeon, and is lost if you die there
+var eat_wait := 0  # turns until you can eat again
+var farmer := NOWHERE  # in the base: the farmer's tile, NOWHERE when he isn't visiting
+var farmer_chance := Farm.FARMER_CHANCE  # the tests set 0 or 1 to choose
+var met_farmer := false  # the farmer has given you his seeds (Farm.FARMER_GIFT)
+var _crafting_ui: CraftingUI
+var _farmer_ui: FarmerUI
+var _farmer_tex: Texture2D
+var _plant_tex := {}  # "wheat_2" -> art/plant_wheat_2.png (or a lower stage's), null where there's none
+var _plant_hint := false  # said how what you plant grows
 
 
 func _ready() -> void:
@@ -176,6 +194,7 @@ func _ready() -> void:
 	_hook_tex = _load_art("light_hook")
 	_trap_tex = _load_art("bear_trap")
 	_spawn_tex = _load_art("spawn_point")
+	_farmer_tex = _load_art("farmer")
 	for prop in Base.PROPS.values():
 		_prop_tex[prop] = _load_art(prop)
 	for m in Builds.MATERIALS:
@@ -200,6 +219,7 @@ func _ready() -> void:
 	if in_base():
 		_log("This is your base. Walk into trees for wood. Pick something on the build bar at the bottom, then click the map to build it.")
 		_log("Walk into the campfire to sit by it, and into the portal to go down to depth 1.")
+		_tell_farmer()
 	_refresh_hud()
 
 
@@ -239,6 +259,8 @@ func _new_floor() -> void:
 	traps.clear()
 	seen_cells.clear()
 	base_props.clear()
+	planted.clear()
+	farmer = NOWHERE
 	# From depth 2 some normal floors are big. The base never is, and boss
 	# caves only with the Boss Madness wish.
 	var big := depth >= BIG_FLOOR_FIRST_DEPTH and randf() < big_floor_chance
@@ -348,8 +370,10 @@ func _aim_camera(snap := false) -> void:
 
 ## The base: Base.LAYOUT and the land you bought around it, plus the trees,
 ## rocks and ore you've cleared, the water you've filled with soil, the
-## walls you've taken down and everything you've built there, your wood and
-## materials, and the enemies still on your land.
+## walls you've taken down and everything you've built there, what you
+## planted, your wood, materials, seeds, crops and food, and the enemies
+## still on your land. When you're back from the dungeon, the farmer may be
+## visiting (Farm.FARMER_CHANCE).
 ## The portal is this floor's stairs, so stepping on it takes you to depth 1.
 func _build_base() -> void:
 	floor_cells.clear()
@@ -386,6 +410,23 @@ func _build_base() -> void:
 			built.erase(c)
 			base_props.erase(c)
 			floor_cells[c] = true
+	for c in changes.trees:  # the trees your saplings grew into
+		if _open_ground(c):
+			_grow_tree(c)
+	for c in changes.planted:
+		if _open_ground(c):
+			if changes.planted[c].seed == "sapling" and changes.planted[c].grown >= Farm.GROW:
+				_grow_tree(c)
+			else:
+				planted[c] = changes.planted[c]
+	seeds = changes.seeds
+	crops = changes.crops
+	food = changes.food  # at home; a light hook brings back what you carry (see _hook_up)
+	met_farmer = changes.met_farmer
+	if changes.away:  # you're back from the dungeon: the farmer may be here
+		farmer = _farmer_spot() if randf() < farmer_chance else NOWHERE
+	elif changes.farmer != null and _farmer_can_stand(changes.farmer):
+		farmer = changes.farmer  # still visiting
 	player.place(spawn_point)
 	_build_astar()
 	_light_land()
@@ -397,6 +438,8 @@ func _build_base() -> void:
 			wandered.append(saved)
 	for saved in wandered:  # after the others, so they don't take anyone's spot
 		_restore_enemy(saved)
+	if changes.away:
+		_save_base()  # you're home, and so is the farmer, if he came
 
 
 ## The base's map covers all the land you own, so it grows as you buy plots.
@@ -541,10 +584,10 @@ func _build_astar() -> void:
 			astar.set_point_solid(Vector2i(x, y), _blocks_enemies(Vector2i(x, y)))
 
 
-## True where enemies can't walk: anything that isn't floor, and gates you
-## built (you can walk through those).
+## True where enemies can't walk: anything that isn't floor, gates you
+## built (you can walk through those), and the farmer.
 func _blocks_enemies(c: Vector2i) -> bool:
-	return not floor_cells.has(c) or (built.has(c) and built[c].kind == "gate")
+	return not floor_cells.has(c) or (built.has(c) and built[c].kind == "gate") or c == farmer
 
 
 ## True where you can see and shoot through: floor (gates and spikes too),
@@ -703,6 +746,9 @@ func _draw() -> void:
 					else:
 						col = Color(0.16, 0.16, 0.2) if is_floor else Color(0.05, 0.05, 0.07)
 					draw_rect(Rect2(Vector2(c * TILE), Vector2(TILE - 1, TILE - 1)), col)
+	for c in planted:
+		if area.has_point(c):
+			_draw_plant(c)
 	for c in base_props:
 		if area.has_point(c) and seen_cells.has(c):
 			_draw_prop(base_props[c], c)
@@ -737,6 +783,8 @@ func _draw() -> void:
 		else:
 			draw_rect(Rect2(Vector2(shop * TILE) + Vector2(3, 3), Vector2(TILE - 6, TILE - 6)), Color(0.55, 0.35, 0.8))
 			draw_string(ThemeDB.fallback_font, Vector2(shop * TILE) + Vector2(3, 22), "$", HORIZONTAL_ALIGNMENT_CENTER, TILE - 6, 16, GOLD)
+	if farmer != NOWHERE:
+		_draw_farmer()
 	for c in coins:
 		if seen_cells.has(c):
 			# One coin centred on the tile; a pile shows up to 3, stacked.
@@ -920,6 +968,16 @@ func _draw_built(c: Vector2i) -> void:
 			draw_line(at + Vector2(4, 5), at + Vector2(TILE - 4, TILE - 5), col, 5)
 			draw_line(at + Vector2(TILE - 4, 5), at + Vector2(4, TILE - 5), col, 5)
 			draw_line(at + Vector2(1, TILE / 2), at + Vector2(TILE - 1, TILE / 2), dark, 4)
+		"crafting_table":  # a workbench on four legs, with a pot and a knife on it
+			for x in [4, 8, TILE - 12, TILE - 8]:
+				draw_rect(Rect2(at + Vector2(x, 15), Vector2(4, 14)), dark)
+			draw_rect(Rect2(at + Vector2(2, 9), Vector2(TILE - 4, 8)), col)
+			draw_rect(Rect2(at + Vector2(2, 9), Vector2(TILE - 4, 8)), dark, false, 1)
+			draw_line(at + Vector2(3, 13), at + Vector2(TILE - 3, 13), dark, 1)
+			draw_circle(at + Vector2(11, 7), 5, Color(0.25, 0.25, 0.28))  # the pot
+			draw_rect(Rect2(at + Vector2(6, 2), Vector2(10, 2)), Color(0.25, 0.25, 0.28))
+			draw_line(at + Vector2(19, 8), at + Vector2(28, 3), Color(0.85, 0.87, 0.9), 2)  # the knife
+			draw_line(at + Vector2(17, 9), at + Vector2(20, 7), Color(0.3, 0.2, 0.1), 3)
 
 
 ## How much is left of something raiders are hitting: a bar along the
@@ -957,6 +1015,101 @@ func _draw_trap(c: Vector2i) -> void:
 	draw_arc(mid, 12, 0, TAU, 32, dark, 4)
 	draw_arc(mid, 12, 0, TAU, 32, steel, 2)
 	draw_circle(mid, 3, Color(0.55, 0.4, 0.25))  # the plate in the middle
+
+
+## Something you planted: art/plant_<seed>_<stage>.png if it exists (or the
+## nearest earlier stage's), else a patch of dug-up soil with seeds in it,
+## then sprouts, then leaves, and at last the ripe crop. The stage is how many
+## floors down it has grown, and Farm.GROW is ripe. A sapling grows taller
+## instead, until it's a tree.
+func _draw_plant(c: Vector2i) -> void:
+	var seed_id: String = planted[c].seed
+	var stage: int = mini(planted[c].grown, Farm.GROW)
+	var key := "%s_%d" % [seed_id, stage]
+	if not _plant_tex.has(key):
+		_plant_tex[key] = null
+		for n in range(stage, -1, -1):
+			var tex := _load_art("plant_%s_%d" % [seed_id, n])
+			if tex:
+				_plant_tex[key] = tex
+				break
+	var at := Vector2(c * TILE)
+	if _plant_tex[key]:
+		draw_texture_rect(_plant_tex[key], Rect2(at, Vector2(TILE, TILE)), false)
+		return
+	if seed_id == "sapling":  # a twig with two leaves, then a little tree that grows
+		draw_rect(Rect2(at + Vector2(9, 25), Vector2(14, 4)), Farm.SOIL)
+		var foot := at + Vector2(16, 26)
+		var top := foot - Vector2(0, 7 + stage * 3)
+		draw_line(foot, top, Color(0.4, 0.27, 0.14), 2 + stage / 2)
+		if stage == 0:
+			draw_line(top, top + Vector2(-4, -2), Farm.LEAF, 2)
+			draw_line(top, top + Vector2(4, -2), Farm.LEAF, 2)
+		else:
+			draw_circle(top, 2 + stage * 3, Farm.LEAF.darkened(0.2 * stage))
+		return
+	draw_rect(Rect2(at + Vector2(3, 6), Vector2(TILE - 6, TILE - 9)), Farm.SOIL)
+	for y in [14, 23]:  # the rows it's planted in
+		draw_line(at + Vector2(5, y), at + Vector2(TILE - 5, y), Farm.SOIL.darkened(0.35), 2)
+	var crop: String = Farm.SEEDS[seed_id].crop
+	for spot in [Vector2(10, 14), Vector2(22, 14), Vector2(10, 23), Vector2(22, 23)]:
+		var foot: Vector2 = at + spot
+		match stage:
+			0:  # seeds
+				draw_circle(foot + Vector2(0, -1), 1.5, Color(0.88, 0.78, 0.52))
+			1:  # sprouts
+				draw_line(foot, foot + Vector2(-2, -4), Farm.LEAF, 2)
+				draw_line(foot, foot + Vector2(2, -4), Farm.LEAF, 2)
+			2:  # leaves
+				for tip in [Vector2(-3, -7), Vector2(0, -8), Vector2(3, -7)]:
+					draw_line(foot, foot + tip, Farm.LEAF, 2)
+			_:
+				_draw_ripe(crop, foot)
+
+
+## One ripe plant standing at `foot`: golden wheat, carrot tops, or a potato
+## plant in flower with potatoes peeking out.
+func _draw_ripe(crop: String, foot: Vector2) -> void:
+	var col: Color = Farm.CROP_COLORS[crop]
+	match crop:
+		"wheat":
+			for dx in [-2, 2]:
+				draw_line(foot + Vector2(dx, 0), foot + Vector2(dx, -8), col.darkened(0.25), 1)
+				draw_rect(Rect2(foot + Vector2(dx - 1.5, -13), Vector2(3, 6)), col)
+		"carrot":
+			for tip in [Vector2(-4, -7), Vector2(0, -9), Vector2(4, -7)]:
+				draw_line(foot, foot + tip, Farm.LEAF.lightened(0.15), 2)
+			draw_colored_polygon(PackedVector2Array([foot + Vector2(-3, -1), foot + Vector2(3, -1), foot + Vector2(0, 4)]), col)
+		"potato":
+			draw_circle(foot + Vector2(-3, 1), 2.5, col)
+			draw_circle(foot + Vector2(0, -4), 4.5, Farm.LEAF.darkened(0.15))
+			draw_circle(foot + Vector2(1, -6), 1.5, Color(0.95, 0.95, 0.9))
+
+
+## The farmer: art/farmer.png if it exists, else a man in a straw hat and
+## blue overalls, holding a pitchfork.
+func _draw_farmer() -> void:
+	var at := Vector2(farmer * TILE)
+	if _farmer_tex:
+		draw_texture_rect(_farmer_tex, Rect2(at, Vector2(TILE, TILE)), false)
+		return
+	var straw := Color(0.95, 0.82, 0.4)
+	var shirt := Color(0.8, 0.3, 0.25)
+	var denim := Color(0.25, 0.4, 0.75)
+	var steel := Color(0.75, 0.77, 0.8)
+	draw_line(at + Vector2(26, 7), at + Vector2(26, 31), Color(0.45, 0.3, 0.15), 2)  # the pitchfork
+	draw_line(at + Vector2(23, 7), at + Vector2(29, 7), steel, 2)
+	for x in [23, 26, 29]:
+		draw_line(at + Vector2(x, 7), at + Vector2(x, 1), steel, 1)
+	for x in [10, 16]:  # legs
+		draw_rect(Rect2(at + Vector2(x, 26), Vector2(4, 5)), denim.darkened(0.3))
+	draw_rect(Rect2(at + Vector2(8, 15), Vector2(14, 12)), shirt)
+	draw_rect(Rect2(at + Vector2(10, 18), Vector2(10, 9)), denim)
+	draw_line(at + Vector2(21, 18), at + Vector2(26, 19), shirt, 3)  # the arm holding the fork
+	draw_circle(at + Vector2(15, 11), 5, Color(0.96, 0.8, 0.62))
+	draw_rect(Rect2(at + Vector2(5, 6), Vector2(20, 3)), straw)  # the hat's brim
+	draw_rect(Rect2(at + Vector2(10, 1), Vector2(10, 6)), straw)
+	draw_line(at + Vector2(10, 5), at + Vector2(20, 5), Color(0.7, 0.3, 0.2), 1)
 
 
 ## Materials lying on the ground: art/<material>.png at half a tile if it
@@ -1052,6 +1205,8 @@ func _land_color(c: Vector2i) -> Color:
 		return LAND_COLORS[base_props[c]]
 	if built.has(c) and not _is_wooden_wall(c):
 		return Builds.COLORS[Builds.material(built[c].kind, built[c].tier)]
+	if planted.has(c):
+		return LAND_COLORS.field
 	return LAND_COLORS.floor if floor_cells.has(c) else LAND_COLORS.wall
 
 
@@ -1102,7 +1257,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.keycode == KEY_ESCAPE and dashing:
 		_aim_dash(KEY_ESCAPE)
 		return
-	if event.keycode == KEY_ESCAPE and state not in [State.LEVEL_UP, State.SHOP, State.PICKER, State.WELL, State.CAMPFIRE]:
+	if event.keycode == KEY_ESCAPE and state not in [State.LEVEL_UP, State.SHOP, State.PICKER, State.WELL, State.CAMPFIRE, State.CRAFTING, State.FARMER]:
 		get_tree().change_scene_to_file("res://scenes/title.tscn")
 		return
 	if state == State.DEAD:
@@ -1133,13 +1288,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		_shoot()
 	elif action in Keybinds.SKILLS:
 		acted = _use_skill(Keybinds.SKILLS.find(action))
+	elif action == "eat":
+		acted = _eat()
 	if acted:
 		get_viewport().set_input_as_handled()
 		_end_player_turn()
 
 
 ## Move, or attack if an enemy is in the way, or chop down a tree (or break
-## a rock, or mine ore) in the base. Returns false if nothing happened.
+## a rock, or mine ore) in the base, where walking onto a ripe crop harvests
+## it. Returns false if nothing happened.
 func _player_step(dir: Vector2i) -> bool:
 	var target := player.grid_pos + dir
 	if target == shop:
@@ -1157,6 +1315,12 @@ func _player_step(dir: Vector2i) -> bool:
 		return false
 	if built.has(target) and built[target].kind == "totem":
 		_use_totem()  # or here
+		return false
+	if built.has(target) and built[target].kind == "crafting_table":
+		_open_crafting()  # or here
+		return false
+	if target == farmer:
+		_open_farmer()  # or here
 		return false
 	var enemy = _enemy_at(target)
 	if enemy:
@@ -1180,6 +1344,7 @@ func _player_step(dir: Vector2i) -> bool:
 	last_step = dir
 	_pick_up_coins(target)
 	_pick_up_loot(target)
+	_harvest(target)
 	if target == stairs:
 		_descend()
 	elif target == hook:
@@ -1191,11 +1356,12 @@ func _player_step(dir: Vector2i) -> bool:
 
 ## Next floor, and you get DESCEND_HEAL of your max HP back on the way down.
 ## From the base, the portal leads to depth 1, or back to your run if a
-## light hook brought you up.
+## light hook brought you up. Your food goes with you, and the farmer goes
+## home. Everything you planted grows a stage on every floor you reach.
 func _descend() -> void:
 	var from_base := in_base()
-	if from_base and not enemies.is_empty():
-		_save_base()  # where the enemies on your land are, and how hurt
+	if from_base:
+		_save_base(true)  # where the enemies on your land are, and how hurt, and that you're away
 	if from_base and return_depth > 0:
 		depth = return_depth
 	else:
@@ -1207,6 +1373,7 @@ func _descend() -> void:
 	run_depth = maxi(run_depth, depth)
 	stats.best_depth = maxi(stats.best_depth, depth)
 	_save_stats()
+	Base.grow(base_save_path)
 	_new_floor()
 	var before := player.hp
 	player.heal(ceili(player.max_hp * descend_heal()))
@@ -1311,6 +1478,8 @@ func _update_reticle() -> void:
 func _end_player_turn() -> void:
 	_totem_asked = false
 	player.end_turn()
+	if eat_wait > 0:
+		eat_wait -= 1
 	_run_enemies()
 	if state != State.DEAD and player.poison_turns > 0:
 		player.poison_turns -= 1
@@ -1688,7 +1857,7 @@ func _maybe_spawn_hook() -> void:
 
 
 ## Stepping on the light hook pulls you up to your base in the middle of a
-## run. You keep everything (HP, level, cards, coins and wishes), the
+## run. You keep everything (HP, level, cards, coins, wishes and food), the
 ## materials you carry are yours to build with now, and the portal takes you
 ## back down to the next depth.
 func _hook_up() -> void:
@@ -1696,18 +1865,21 @@ func _hook_up() -> void:
 	depth = 0
 	player.poison_turns = 0  # it wears off on the way up
 	player.queue_redraw()
+	var bag := food.duplicate()
 	_new_floor()
+	for id in bag:  # back home with you (the base had none: you took it all down)
+		food[id] += bag[id]
 	var brought := Builds.list(carried)
 	for m in carried:
 		_add_material(m, carried[m])
 	carried.clear()
-	if brought != "":
-		_save_base()
+	_save_base()
 	last_step = Vector2i.ZERO
 	_save_stats()
 	_log("The light hook pulls you up to your base%s. Your run waits for you." % (" with " + brought if brought != "" else ""))
 	_log("Walk into the campfire to burn cards for wood, or sit by it for a while.")
 	_log("Walk into the portal to go back down to depth %d." % return_depth)
+	_tell_farmer()
 
 
 ## True when this key continues the _SEQ keys typed so far (no more than 3
@@ -1830,6 +2002,7 @@ func _aim_dash(key: int) -> bool:
 	last_step = dir
 	_pick_up_coins(to)
 	_pick_up_loot(to)
+	_harvest(to)
 	if to == stairs:
 		_descend()
 	elif to == hook:
@@ -1850,10 +2023,10 @@ func _dash_target(dir: Vector2i) -> Vector2i:
 	return best
 
 
-## A tile you can land on with Dash: open floor with no enemy, shopkeeper or
-## well on it, and not the portal during a raid.
+## A tile you can land on with Dash: open floor with no enemy, shopkeeper,
+## well or farmer on it, and not the portal during a raid.
 func _can_land(c: Vector2i) -> bool:
-	if not floor_cells.has(c) or _enemy_at(c) or c == shop or c == well:
+	if not floor_cells.has(c) or _enemy_at(c) or c == shop or c == well or c == farmer:
 		return false
 	return not (c == stairs and in_base() and raid_wave > 0)
 
@@ -1885,19 +2058,22 @@ func _mouse_cell() -> Vector2i:
 ## - "remove": takes down what you built there, or one of LAYOUT's walls
 ##   (wooden walls), and gives back what it cost. With Soil picked, it also
 ##   turns ground you filled back into water.
+##   With Plant picked, it digs up what you planted there (see _dig_up).
 ## - "build": builds the picked thing on open ground, fills water with soil,
-##   or moves the spot you appear on or the portal there.
+##   moves the spot you appear on or the portal there, or plants a seed.
 ## - "": nothing happens there.
 ## Nothing goes where you or an enemy stands (you can move the spot you
 ## appear on to your own feet, though), on the portal, on the spot you
-## appear on, or on coins and materials lying on the ground. Trees, rocks,
-## ore and the first campfire stay put.
+## appear on, on what you planted, on the farmer, or on coins and materials
+## lying on the ground. Trees, rocks, ore and the first campfire stay put.
 func _build_action(cell: Vector2i) -> String:
 	if not in_base() or Base.tile(cell, land) == "":
 		return ""
 	if built.has(cell) or (Base.tile(cell, land) == "#" and not floor_cells.has(cell) and not base_props.has(cell)):
 		return "remove"
 	var kind: String = _build_bar.kind
+	if planted.has(cell):
+		return "remove" if kind == "plant" else ""
 	if kind == "soil":
 		if base_props.get(cell, "") == "water":
 			return "build"
@@ -1914,10 +2090,11 @@ func _bare(c: Vector2i) -> bool:
 	return Base.tile(c, land) != "" and floor_cells.has(c) and not built.has(c)
 
 
-## Bare ground that isn't the portal or the spot you appear on, with no
-## coins or materials lying on it.
+## Bare ground that isn't the portal or the spot you appear on, with
+## nothing planted on it, no farmer, and no coins or materials lying on it.
 func _open_ground(c: Vector2i) -> bool:
-	return _bare(c) and c != spawn_point and c != stairs and not coins.has(c) and not loot.has(c)
+	return _bare(c) and c != spawn_point and c != stairs and not planted.has(c) and c != farmer \
+		and not coins.has(c) and not loot.has(c)
 
 
 func _nobody_at(c: Vector2i) -> bool:
@@ -1929,8 +2106,11 @@ func _filled(c: Vector2i) -> bool:
 	return Base.tile(c, land) == "~" and not base_props.has(c)
 
 
-## True if you have the materials for what's picked on the build bar.
+## True if you have the materials for what's picked on the build bar (for
+## Plant, the seed).
 func _can_afford() -> bool:
+	if _build_bar.kind == "plant":
+		return seeds[_build_bar.seed_kind] > 0
 	return _stock(Builds.material(_build_bar.kind, _build_bar.tier)) >= Builds.cost(_build_bar.kind)
 
 
@@ -1952,8 +2132,18 @@ func _build_at(cell: Vector2i) -> bool:
 	if state != State.PLAYER_TURN or breaking or dashing:
 		return false
 	var action := _build_action(cell)
-	if action == "remove":
+	if action == "remove" and planted.has(cell):
+		_dig_up(cell)
+	elif action == "remove":
 		_take_down(cell)
+	elif action == "build" and _build_bar.kind == "plant":
+		var s: String = _build_bar.seed_kind
+		if seeds[s] == 0:
+			_log("You have no %s. The farmer sells them when he visits." % Farm.SEEDS[s].many)
+			_refresh_hud()
+			return false
+		seeds[s] -= 1
+		_plant(cell, s)
 	elif action == "build":
 		var kind: String = _build_bar.kind
 		var tier: String = _build_bar.tier if Builds.KINDS[kind].tiered else ""
@@ -2058,11 +2248,15 @@ func _gather(cell: Vector2i, dir: Vector2i) -> void:
 	queue_redraw()
 
 
-## Saves the base: the land, what you built and changed on it, your wood and
-## materials, and the enemies on your land.
-func _save_base() -> void:
+## Saves the base: the land, what you built, planted and changed on it,
+## your wood, materials, seeds, crops and food, the farmer if he's visiting,
+## and the enemies on your land. `leaving` is for going down the portal: you
+## take your food with you, and the farmer goes home.
+func _save_base(leaving := false) -> void:
 	var base := {land = land, floor_cells = floor_cells, props = base_props, built = built, spawn = spawn_point,
-		portal = stairs, wood = wood, materials = materials, enemies = _enemy_saves()}
+		portal = stairs, wood = wood, materials = materials, enemies = _enemy_saves(), planted = planted,
+		seeds = seeds, crops = crops, food = Farm.none(Farm.FOODS) if leaving else food,
+		farmer = farmer if farmer != NOWHERE and not leaving else null, away = leaving, met_farmer = met_farmer}
 	if not Base.save_changes(base_save_path, base):
 		_log("Couldn't save your base.")
 
@@ -2331,13 +2525,14 @@ func _set_raid_cell(c: Vector2i) -> void:
 
 
 ## How hard it is for raiders to get through `c`: 1 for open ground, spikes
-## included, and the tiles just outside your land; more for something
-## they'd have to break, the more HP it has left (Raids.WALL_STEPS); 0 where
-## they can't go at all (trees, water...).
+## and crops included, and the tiles just outside your land; more for
+## something they'd have to break, the more HP it has left
+## (Raids.WALL_STEPS); 0 where they can't go at all (trees, water, the
+## farmer...).
 func _raid_cost(c: Vector2i) -> float:
 	if _raid_ring.has(c):
 		return 1.0
-	if Base.tile(c, land) == "":
+	if Base.tile(c, land) == "" or c == farmer:
 		return 0.0
 	if _breakable(c):
 		return 1.0 + ceilf(_wall_hp(c) / Raids.WALL_STEPS)
@@ -2427,6 +2622,158 @@ func _save_stats() -> void:
 	if run_depth > 0:
 		stats.best_turns = maxi(stats.best_turns, turn)
 	Stats.save(stats)
+
+
+# --- Farming -------------------------------------------------------------------
+
+## Plants seed `s` (already paid for) at `cell`. It grows while you're in
+## the dungeon (see Base.grow).
+func _plant(cell: Vector2i, s: String) -> void:
+	planted[cell] = {seed = s, grown = 0}
+	_rubble(cell, DIRT)
+	if not _plant_hint:
+		_plant_hint = true
+		_log("You plant %s. %s" % [Farm.SEEDS[s].one if s == "sapling" else "a " + Farm.SEEDS[s].one, Farm.grows_into(s)])
+
+
+## A click with Plant picked on something you planted: a ripe crop is
+## harvested, and anything else comes up again, and you get its seed back.
+func _dig_up(cell: Vector2i) -> void:
+	if planted[cell].grown >= Farm.GROW:
+		_harvest(cell)
+		return
+	var s: String = planted[cell].seed
+	planted.erase(cell)
+	seeds[s] += 1
+	_rubble(cell, DIRT)
+
+
+## Walking onto a ripe crop harvests it: Farm.HARVEST of its crop go into
+## your base. What isn't ripe yet you just walk over.
+func _harvest(cell: Vector2i) -> void:
+	if not planted.has(cell) or planted[cell].grown < Farm.GROW or Farm.SEEDS[planted[cell].seed].crop == "":
+		return
+	var crop: String = Farm.SEEDS[planted[cell].seed].crop
+	planted.erase(cell)
+	crops[crop] += Farm.HARVEST
+	var got := Farm.amount(Farm.CROPS, crop, Farm.HARVEST)
+	player.popup("+" + got, Farm.CROP_COLORS[crop])
+	_log("You harvest %s." % got)
+	_land_changed()
+	queue_redraw()
+
+
+## A sapling that's done growing: a tree now, like the base's own trees.
+func _grow_tree(cell: Vector2i) -> void:
+	planted.erase(cell)
+	floor_cells.erase(cell)
+	base_props[cell] = "tree"
+
+
+## Eats the food that suits how hurt you are best (Farm.pick_food). It uses
+## the turn, and then you wait Farm.EAT_COOLDOWN turns to eat again. False
+## (no turn) when you can't eat now.
+func _eat() -> bool:
+	var id := Farm.pick_food(food, player.max_hp - player.hp)
+	if id == "":
+		_log("You have no food. Cook some at a crafting table in your base.")
+	elif eat_wait > 0:
+		_log("You can eat again in %s." % Stats.count(eat_wait, "turn"))
+	elif player.hp >= player.max_hp:
+		_log("You're not hungry: your HP is full.")
+	else:
+		food[id] -= 1
+		var before := player.hp
+		player.heal(Farm.FOODS[id].heal)
+		eat_wait = Farm.EAT_COOLDOWN + 1  # +1 because the end of this turn counts down once right away
+		_log("You eat the %s and heal %d HP." % [Farm.FOODS[id].name, player.hp - before])
+		if in_base():
+			_save_base()
+		return true
+	_refresh_hud()
+	return false
+
+
+## Walking into a crafting table you built: cook your crops into food (see
+## crafting_ui.gd). No turn passes.
+func _open_crafting() -> void:
+	state = State.CRAFTING
+	_crafting_ui.open(crops, food)
+
+
+## Cooking at the crafting table: `n` of food `id`, for the crops it takes.
+func _on_food_cooked(id: String, n: int) -> void:
+	var crop: String = Farm.FOODS[id].crop
+	var used: int = Farm.FOODS[id].needs * n
+	if n <= 0 or crops[crop] < used:
+		return
+	crops[crop] -= used
+	food[id] += n
+	_log("You cook %s into %s." % [Farm.amount(Farm.CROPS, crop, used), Farm.amount(Farm.FOODS, id, n)])
+	_save_base()
+	_refresh_hud()
+
+
+## Walking into the farmer: buy seeds and sell crops (see farmer_ui.gd). No
+## turn passes. The first time, he gives you some seeds (Farm.FARMER_GIFT).
+func _open_farmer() -> void:
+	if not met_farmer:
+		met_farmer = true
+		for s in Farm.FARMER_GIFT:
+			seeds[s] += Farm.FARMER_GIFT[s]
+		_log("The farmer gives you %s to get you started." % Farm.list(Farm.SEEDS, Farm.FARMER_GIFT))
+		_save_base()
+	state = State.FARMER
+	_farmer_ui.open(player, seeds, crops)
+
+
+func _on_seeds_bought(s: String, n: int) -> void:
+	var price: int = Farm.SEEDS[s].price * n
+	if n <= 0 or player.coins < price:
+		return
+	player.coins -= price
+	seeds[s] += n
+	_log("You buy %s for %s." % [Farm.amount(Farm.SEEDS, s, n), Stats.count(price, "coin")])
+	_save_base()
+	_refresh_hud()
+
+
+func _on_crops_sold(crop: String, n: int) -> void:
+	if n <= 0 or crops[crop] < n:
+		return
+	var paid: int = Farm.CROPS[crop].price * n
+	crops[crop] -= n
+	player.coins += paid
+	_log("You sell %s for %s." % [Farm.amount(Farm.CROPS, crop, n), Stats.count(paid, "coin")])
+	_save_base()
+	_refresh_hud()
+
+
+## Where the farmer stands when he comes: open ground with ground all around
+## it (so he never blocks the way), within Farm.FARMER_NEAR steps of where
+## you appear if there's room there. NOWHERE if there's no room at all.
+func _farmer_spot() -> Vector2i:
+	var spots := floor_cells.keys().filter(_farmer_can_stand)
+	var near := spots.filter(func(c): return _dist(c, spawn_point) <= Farm.FARMER_NEAR)
+	if not near.is_empty():
+		return near.pick_random()
+	return spots.pick_random() if not spots.is_empty() else NOWHERE
+
+
+func _farmer_can_stand(c: Vector2i) -> bool:
+	if not _open_ground(c) or _enemy_at(c) != null or _cheb(c, spawn_point) < 2 or _cheb(c, stairs) < 2:
+		return false
+	for x in range(c.x - 1, c.x + 2):
+		for y in range(c.y - 1, c.y + 2):
+			if not floor_cells.has(Vector2i(x, y)):
+				return false
+	return true
+
+
+## Says so in the log when the farmer is visiting.
+func _tell_farmer() -> void:
+	if farmer != NOWHERE:
+		_log("The farmer is visiting! Walk into him to buy seeds and sell your crops.")
 
 
 # --- Combat ------------------------------------------------------------------
@@ -2639,6 +2986,9 @@ func _on_player_died(_p) -> void:
 	if not carried.is_empty():
 		_log("You lost the %s you were carrying." % Builds.list(carried))
 		carried.clear()
+	if not in_base() and Farm.total(food) > 0:  # what's left at home stays there
+		_log("You lost the %s you were carrying." % Farm.list(Farm.FOODS, food))
+		food = Farm.none(Farm.FOODS)
 	var where := "on depth %d" % depth
 	if in_base():
 		where = "in a raid on your base" if raid_wave > 0 else "in your base"
@@ -2816,11 +3166,25 @@ func _build_hud() -> void:
 	_campfire_ui.land_bought.connect(_on_land_bought)
 	_campfire_ui.closed.connect(_on_shop_closed)
 	add_child(_campfire_ui)
+	_crafting_ui = CraftingUI.new()
+	_crafting_ui.cooked.connect(_on_food_cooked)
+	_crafting_ui.closed.connect(_on_shop_closed)
+	add_child(_crafting_ui)
+	_farmer_ui = FarmerUI.new()
+	_farmer_ui.bought.connect(_on_seeds_bought)
+	_farmer_ui.sold.connect(_on_crops_sold)
+	_farmer_ui.closed.connect(_on_shop_closed)
+	add_child(_farmer_ui)
 
 
-## Picked on the build bar: what it is and what it costs, in the log.
+## Picked on the build bar: what it is and what it costs, in the log (for
+## Plant, what the picked seed grows into, and how many you have).
 func _on_build_picked(kind: String, tier: String) -> void:
-	_log(Builds.describe(kind, tier))
+	if kind == "plant":
+		var s: String = _build_bar.seed_kind
+		_log("Plant %s: %s You have %d." % [Farm.SEEDS[s].many, Farm.grows_into(s), seeds[s]])
+	else:
+		_log(Builds.describe(kind, tier))
 	_refresh_hud()
 	_overlay.queue_redraw()
 
@@ -2835,12 +3199,17 @@ func _off_map() -> void:
 func _refresh_hud() -> void:
 	_update_reticle()
 	_purse_label.text = str(player.coins) if _coin_tex else "Coins %d" % player.coins
-	_build_bar.show_stock(wood, materials)
+	_build_bar.show_stock(wood, materials, seeds)
 	var skill_txt := []
 	for i in player.skills.size():
 		var s: Dictionary = player.skills[i]
 		var key := Keybinds.label(Keybinds.SKILLS[i]) if i < Keybinds.SKILLS.size() else "-"
 		skill_txt.append("[%s] %s %s" % [key, s.name, "ready" if s.ready_in == 0 else "(%d)" % s.ready_in])
+	var food_txt := ""
+	if in_base() and Farm.total(crops) > 0:  # crops stay at home, so only the base shows them
+		food_txt = "Crops: %s   " % Farm.counts(Farm.CROPS, crops)
+	if Farm.total(food) > 0:
+		food_txt += "Food [%s]%s: %s   " % [Keybinds.label("eat"), " (%d)" % eat_wait if eat_wait > 0 else "", Farm.counts(Farm.FOODS, food)]
 	var passive_txt := []
 	for id in player.card_stacks:
 		for c in Cards.POOL:
@@ -2872,12 +3241,13 @@ func _refresh_hud() -> void:
 		var boss = _boss()
 		# A boss on its own shows its HP. Boss Madness can bring more, or other enemies along.
 		foes = "   " + ("%s %d/%d" % [boss.display_name, boss.hp, boss.max_hp] if boss and enemies.size() == 1 else "Enemies %d" % enemies.size())
-	_hud.text = "%s   HP %d/%d   ATK %d   Lv %d   XP %d/%d%s%s\nWeapon: %s   Skills: %s\nPassives: %s%s\n%s" % [
+	_hud.text = "%s   HP %d/%d   ATK %d   Lv %d   XP %d/%d%s%s\nWeapon: %s   Skills: %s\n%sPassives: %s%s\n%s" % [
 		where, player.hp, player.max_hp, player.attack, player.level, player.xp, player.xp_to_next, foes,
 		("   POISONED (%d)" % player.poison_turns if player.poison_turns > 0 else "") + ("   STONE SKIN" if player.shield_turns > 0 else "")
 			+ ("   Carrying %s" % Builds.list(carried) if not carried.is_empty() else ""),
 		player.weapon.get("name", "fists"),
 		"  ".join(skill_txt) if skill_txt else "none",
+		food_txt,
 		", ".join(passive_txt) if passive_txt else "none",
 		"\nWishes: %s%s" % [", ".join(wish_txt), " (+%d%% XP)" % roundi(wish_count() * Wishes.REWARD * 100) if wish_count() > 0 else ""] if wish_txt else "",
 		"\n".join(log_lines),

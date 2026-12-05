@@ -20,7 +20,6 @@ var _buttons: Array[Button] = []
 var _wallet: HBoxContainer
 var _reroll: Button
 var _leave: Button
-var _coin_tex: Texture2D
 
 
 static func price_of(card: Dictionary) -> int:
@@ -29,8 +28,6 @@ static func price_of(card: Dictionary) -> int:
 
 func _ready() -> void:
 	super()
-	if ResourceLoader.exists("res://art/coin.png"):
-		_coin_tex = load("res://art/coin.png")
 	var box := _row.get_parent()
 	_wallet = HBoxContainer.new()
 	_wallet.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -105,32 +102,6 @@ func _focus_first() -> void:
 			b.grab_focus()
 			return
 	_leave.grab_focus()
-
-
-## Coin icon followed by text, added to `row`.
-func _fill_coin_row(row: HBoxContainer, text: String, font_size: int, col: Color) -> void:
-	if _coin_tex:
-		var icon := TextureRect.new()
-		icon.texture = _coin_tex
-		icon.custom_minimum_size = Vector2(32, 32)
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(icon)
-	else:
-		text += " coins"
-	row.add_child(_plain_label(text, font_size, col))
-
-
-func _plain_label(text: String, font_size: int, col: Color) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_font_size_override("font_size", font_size)
-	l.add_theme_color_override("font_color", col)
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 4)
-	return l
 
 
 func _unhandled_input(event: InputEvent) -> void:

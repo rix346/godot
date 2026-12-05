@@ -3,7 +3,8 @@ extends RefCounted
 ## to SLOTS keys, and a key does only one thing. While the game runs they live
 ## in Godot's InputMap, and every change is saved to `save_path`, so they stay
 ## after you quit. Esc can't be changed, and neither can R (after dying and in
-## the shop) or the number keys that pick a card (1-3, and 1-4 at the well).
+## the shop) or the number keys that pick a card (1-3, 1-4 at the well and
+## 1-7 at the farmer).
 
 const SAVE_PATH := "user://dungeons_to_the_bottom_keys.json"  # every itch.io browser game shares one storage, so the name has to be unique
 const SLOTS := 2  # keys per action
@@ -17,6 +18,7 @@ const ACTIONS := [
 	{id = "skill_1", name = "Skill 1", defaults = [KEY_1]},
 	{id = "skill_2", name = "Skill 2", defaults = [KEY_2]},
 	{id = "skill_3", name = "Skill 3", defaults = [KEY_3]},
+	{id = "eat", name = "Eat", defaults = [KEY_E]},
 ]
 const MOVES := {"move_up": Vector2i.UP, "move_down": Vector2i.DOWN, "move_left": Vector2i.LEFT, "move_right": Vector2i.RIGHT}
 const SKILLS := ["skill_1", "skill_2", "skill_3"]  # the player's skills, first one first
@@ -169,7 +171,8 @@ static func label(action: String) -> String:
 
 
 ## The controls in one line, for the log when the game starts. With the
-## default keys: "W A S D (or arrows) move & attack, Space waits, 1 2 3 use skills."
+## default keys: "W A S D (or arrows) move & attack, Space waits, 1 2 3 use
+## skills, E eats."
 static func hint() -> String:
 	var dirs := ["move_up", "move_left", "move_down", "move_right"]  # W A S D order
 	var arrows := [KEY_UP, KEY_LEFT, KEY_DOWN, KEY_RIGHT]
@@ -187,7 +190,7 @@ static func hint() -> String:
 	var skills := []
 	for s in SKILLS:
 		skills.append(label(s))
-	return "%s move & attack, %s waits, %s use skills." % [moves, label("wait"), " ".join(skills)]
+	return "%s move & attack, %s waits, %s use skills, %s eats." % [moves, label("wait"), " ".join(skills), label("eat")]
 
 
 static func _set_keys(action: String, new_keys: Array) -> void:

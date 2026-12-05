@@ -44,7 +44,7 @@ func _ready() -> void:
 	grid.columns = 1 + Keybinds.SLOTS
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	grid.add_theme_constant_override("h_separation", 14)
-	grid.add_theme_constant_override("v_separation", 4)
+	grid.add_theme_constant_override("v_separation", 2)  # 9 rows of keys still leave room for Back
 	box.add_child(grid)
 	for i in Keybinds.ACTIONS.size():
 		var action_label := Scroll.label(Keybinds.ACTIONS[i].name, 20)
@@ -87,12 +87,12 @@ func _build_confirm() -> void:
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_confirm.add_child(dim)
-	var panel := Rect2(205, 220, 550, 290)
+	var panel := Rect2(205, 205, 550, 320)
 	_confirm.add_child(Scroll.make(panel))
 	var box := _column(Scroll.inside(panel), 12)
 	_confirm.add_child(box)
 	box.add_child(Scroll.label("Reset your base?", 28))
-	box.add_child(_wrapped("Everything you built, the trees, rocks and ore you cleared, your wood, stone, steel and obsidian, and the land you bought will be gone for good, and your base goes back to how it was on your first run.", 17, Scroll.INK))
+	box.add_child(_wrapped("Everything you built and planted, the trees, rocks and ore you cleared, your wood, stone, steel and obsidian, your seeds, crops and food, and the land you bought will be gone for good, and your base goes back to how it was on your first run.", 17, Scroll.INK))
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 40)
@@ -133,7 +133,7 @@ func _wrapped(text: String, font_size: int, col: Color) -> Label:
 func _key_button(on_press: Callable) -> Button:
 	var b := Scroll.button("", 18, on_press)
 	b.flat = false
-	b.custom_minimum_size = Vector2(150, 32)
+	b.custom_minimum_size = Vector2(150, 30)
 	var cap := StyleBoxFlat.new()
 	cap.bg_color = Color(0.85, 0.74, 0.55)
 	cap.border_color = Scroll.INK

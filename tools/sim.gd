@@ -35,6 +35,12 @@ func _initialize():
 		if main.state == main.State.CAMPFIRE:
 			main._campfire_ui._close()
 			continue
+		if main.state == main.State.CRAFTING:
+			main._crafting_ui._close()
+			continue
+		if main.state == main.State.FARMER:
+			main._farmer_ui._close()
+			continue
 		var ev = InputEventKey.new(); ev.pressed = true
 		# bias toward nearest enemy / stairs
 		ev.keycode = keys.pick_random()

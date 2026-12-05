@@ -10,8 +10,8 @@ extends RefCounted
 ## hook: die before that and it's lost.
 ##
 ## Tiered kinds come in each of TIERS and cost `cost` of that material (a
-## stone wall costs 1 stone). The rest always cost wood. Taking something
-## down gives all of it back.
+## stone wall costs 1 stone). The rest always cost wood, except Plant, which
+## costs a seed (see farm.gd). Taking something down gives all of it back.
 ##
 ## Raids (see raids.gd) break what you built in their way: HP is how much
 ## damage that takes, by material, and a kind's `hp` is its share of it.
@@ -34,6 +34,8 @@ const KINDS := {
 	barricade = {name = "Barricade", tiered = true, cost = 1, hp = 0.5, desc = "blocks walking, but arrows fly over it (%d HP)."},
 	totem = {name = "Totem", tiered = false, cost = 10, hp = 1.0, desc = "walk into it to call a raid on your base (%d HP)."},
 	campfire = {name = "Campfire", tiered = false, cost = 10, hp = 1.0, desc = "another campfire to sit by (%d HP)."},
+	crafting_table = {name = "Crafting table", tiered = false, cost = 50, hp = 1.0, desc = "walk into it to cook your crops into food (%d HP)."},
+	plant = {name = "Plant", tiered = false, cost = 1, desc = "click open ground to plant the seed picked on the right. Click it again to dig it up."},
 	soil = {name = "Soil", tiered = false, cost = 2, desc = "click water to turn it into ground."},
 	spawn = {name = "Spawn point", tiered = false, cost = 10, desc = "click open ground to appear there when you come home."},
 	portal = {name = "Portal", tiered = false, cost = 10, desc = "click open ground to move the portal there."},
@@ -85,10 +87,10 @@ static func max_hp(kind: String, tier: String) -> int:
 
 
 ## True for the kinds that stand on the map once they're built, and can be
-## taken down again. Soil turns water into ground, and the spawn point and
-## portal just move.
+## taken down again. Soil turns water into ground, the spawn point and
+## portal just move, and what you plant grows (see farm.gd).
 static func stands(kind: String) -> bool:
-	return kind not in ["soil", "spawn", "portal"]
+	return kind not in ["soil", "spawn", "portal", "plant"]
 
 
 ## True for the kinds you (but not enemies, for a gate) can walk over. The
@@ -108,6 +110,8 @@ static func no_materials() -> Dictionary:
 ## "Stone gate (2 stone): you walk through it, enemies can't (40 HP)."
 static func describe(kind: String, tier: String) -> String:
 	var desc: String = KINDS[kind].desc
+	if kind == "plant":
+		return "Plant (1 seed): " + desc
 	if kind == "spikes":
 		desc = desc % SPIKE_DAMAGE[tier]
 	elif KINDS[kind].has("hp"):

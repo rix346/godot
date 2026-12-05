@@ -28,6 +28,7 @@ const Cow := preload("res://scripts/cow.gd")
 const ShopUI := preload("res://scripts/shop_ui.gd")
 const Wishes := preload("res://scripts/wishes.gd")
 const Raids := preload("res://scripts/raids.gd")
+const Farm := preload("res://scripts/farm.gd")
 const ARROW_KEYS := {Vector2i.UP: KEY_UP, Vector2i.DOWN: KEY_DOWN, Vector2i.LEFT: KEY_LEFT, Vector2i.RIGHT: KEY_RIGHT}
 
 var failures := 0
@@ -86,6 +87,7 @@ func _initialize():
 	main.big_floor_chance = 0.0  # normal floors, unless a check asks for a big one
 	main.well_chance = 0.0  # and no wishing wells
 	main.hook_chance = 0.0  # or light hooks, except on boss floors
+	main.farmer_chance = 0.0  # or the farmer, who'd stand in the way
 	Keybinds.save_path = "user://feature_test_keys.json"  # not your real keys: these checks change them
 	DirAccess.remove_absolute(Keybinds.save_path)
 	Stats.save_path = "user://feature_test_stats.json"  # or your real stats
@@ -109,6 +111,7 @@ func _initialize():
 	check_raid_rules(main)
 	check_raid_heat(main)
 	check_more_cards(main)
+	check_farming(main)
 
 	main.depth = 3
 	main._new_floor()
@@ -136,6 +139,12 @@ func _initialize():
 			continue
 		if main.state == main.State.CAMPFIRE:
 			main._campfire_ui._close()
+			continue
+		if main.state == main.State.CRAFTING:
+			main._crafting_ui._close()
+			continue
+		if main.state == main.State.FARMER:
+			main._farmer_ui._close()
 			continue
 		var ev = InputEventKey.new()
 		ev.pressed = true
@@ -596,6 +605,8 @@ func check_combat_rules(main) -> void:
 	# Arrows only do 20% damage to the Cow.
 	main.enemies.erase(dummy)
 	dummy.free()
+	var bully: int = player.stacks("bully")
+	player.card_stacks.erase("bully")  # a Bully from the shop above would add to these shots
 	var cow := Cow.new()
 	cow.setup_boss(5)
 	main._add_enemy(cow, Vector2i(12, 8))
@@ -609,6 +620,8 @@ func check_combat_rules(main) -> void:
 	check(hp - cow.hp == 1, "an arrow always does at least 1 damage")
 	main.enemies.erase(cow)
 	cow.free()
+	if bully > 0:
+		player.card_stacks.bully = bully
 
 	# Everyone heals 1 HP every 10 turns, and Second Wind still adds more.
 	player.regen_every = 0
@@ -1085,7 +1098,7 @@ func check_keybind_rules(main) -> void:
 	Keybinds.reset()
 	check(Keybinds.keys("move_up") == [KEY_W, KEY_UP] and Keybinds.keys("wait") == [KEY_SPACE, KEY_PERIOD] and Keybinds.keys("skill_1") == [KEY_1], "the default keys")
 	check(Keybinds.is_default() and Keybinds.action_of(KEY_D) == "move_right" and Keybinds.action_of(KEY_ESCAPE) == "", "the keys start as the defaults")
-	check(Keybinds.hint() == "W A S D (or arrows) move & attack, Space waits, 1 2 3 use skills.", "the controls line with the default keys (%s)" % Keybinds.hint())
+	check(Keybinds.hint() == "W A S D (or arrows) move & attack, Space waits, 1 2 3 use skills, E eats.", "the controls line with the default keys (%s)" % Keybinds.hint())
 
 	# A free key goes in the slot you picked, in place of the key that was there.
 	check(Keybinds.bind("move_up", 0, KEY_I) == "", "a free key isn't taken from anything")
@@ -1105,7 +1118,7 @@ func check_keybind_rules(main) -> void:
 	# An action can lose its last key.
 	check(Keybinds.bind("skill_3", 1, KEY_1) == "skill_1" and Keybinds.keys("skill_1").is_empty() and Keybinds.keys("skill_3") == [KEY_3, KEY_1], "Skill 1 can lose its only key")
 	check(Keybinds.label("skill_1") == "-" and Keybinds.label("move_up") == "S", "a key's name, or - for none")
-	check(Keybinds.hint() == "S A Down D move & attack, Q waits, - 2 3 use skills.", "the controls line shows your keys (%s)" % Keybinds.hint())
+	check(Keybinds.hint() == "S A Down D move & attack, Q waits, - 2 3 use skills, E eats.", "the controls line shows your keys (%s)" % Keybinds.hint())
 
 	# Saved, and loaded again next time you play.
 	var before := {}
@@ -1174,6 +1187,7 @@ func check_keybind_rules(main) -> void:
 	# A new game starts with your keys in the log.
 	var fresh = load("res://scenes/main.tscn").instantiate()
 	fresh.base_save_path = main.base_save_path
+	fresh.farmer_chance = 0.0
 	root.add_child(fresh)
 	check(fresh.log_lines.any(func(l): return l.begins_with("W A S L (or arrows) move & attack, K waits, ")), "a new game's log shows your keys (%s)" % [fresh.log_lines])
 	fresh.free()
@@ -2839,3 +2853,333 @@ func check_more_cards(main) -> void:
 	player.regen_every = saved.regen
 	player.kill_heal = saved.kill_heal
 	player.coins = saved.coins
+
+
+## Farming: planting seeds and how they grow on the way down, harvesting,
+## saplings into trees, the crafting table, the food you carry and eat, the
+## farmer who visits when you're back from the dungeon, and the base save.
+func check_farming(main) -> void:
+	var player = main.player
+	var bar = main._build_bar
+	var path: String = main.base_save_path
+	DirAccess.remove_absolute(path)
+	main.state = main.State.PLAYER_TURN
+	main.depth = 0
+	main.return_depth = 0
+	main.carried.clear()
+	main.farmer_chance = 0.0
+	main.food = Farm.none(Farm.FOODS)
+	main.eat_wait = 0
+	player.pending_levels = 0
+	var xp_to_next: int = player.xp_to_next
+	player.xp_to_next = 1000000  # no level-up screens in the way
+	var max_hp: int = player.max_hp
+	player.max_hp = 40
+	player.hp = 40
+	player.revives = 0
+	player.shield_turns = 0
+	player.poison_turns = 0
+	player.coins = 0
+	main._new_floor()
+	check(main.seeds == {wheat = 0, carrot = 0, potato = 0, sapling = 0} and main.crops == {wheat = 0, carrot = 0, potato = 0}, "a new base has no seeds and no crops")
+	check(Farm.total(main.food) == 0 and main.planted.is_empty() and main.farmer == main.NOWHERE and not main.met_farmer, "no food, nothing planted, and no farmer")
+
+	# The numbers Rihards picked.
+	check(Farm.GROW == 3 and Builds.cost("crafting_table") == 50 and Farm.EAT_COOLDOWN == 5, "3 floors to grow, a 50-wood crafting table, 5 turns between meals")
+	check(Farm.FOODS.bread.crop == "wheat" and Farm.FOODS.bread.needs == 3 and Farm.FOODS.bread.heal == 15, "Bread: 3 wheat, heals 15 HP")
+	check(Farm.FOODS.carrot_stick.crop == "carrot" and Farm.FOODS.carrot_stick.needs == 1 and Farm.FOODS.carrot_stick.heal == 5, "Carrot Stick: 1 carrot, heals 5 HP")
+	check(Farm.FOODS.hot_potato.crop == "potato" and Farm.FOODS.hot_potato.needs == 1 and Farm.FOODS.hot_potato.heal == 5, "Hot Potato: 1 potato, heals 5 HP")
+
+	# What E eats: what heals you most without wasting more than half of it.
+	var pantry := {bread = 2, carrot_stick = 1, hot_potato = 3}
+	check(Farm.pick_food(pantry, 20) == "bread" and Farm.pick_food(pantry, 8) == "bread", "missing 8 HP or more, Bread")
+	check(Farm.pick_food(pantry, 7) == "hot_potato" and Farm.pick_food(pantry, 2) == "hot_potato", "missing less, a small one: the one you have more of")
+	check(Farm.pick_food({bread = 1, carrot_stick = 0, hot_potato = 0}, 2) == "bread" and Farm.pick_food(Farm.none(Farm.FOODS), 10) == "", "only Bread left: Bread; no food: nothing")
+
+	# The build bar: the crafting table, and Plant with your seeds in place
+	# of the materials.
+	check(bar._kind_buttons.has("crafting_table") and bar._kind_buttons.has("plant") and bar._seed_buttons.keys() == Farm.SEEDS.keys(), "the build bar has the crafting table, Plant and the 4 seeds")
+	check(bar._seed_buttons.values().all(func(b): return not b.visible) and bar._tier_buttons.values().all(func(b): return b.visible), "the seeds only show with Plant picked")
+	bar._kind_buttons.plant.pressed.emit()
+	check(bar.kind == "plant" and bar._seed_buttons.values().all(func(b): return b.visible) and bar._tier_buttons.values().all(func(b): return not b.visible), "picking Plant shows the seeds instead of the materials")
+	check(main.log_lines.back() == "Plant wheat seeds: Ripe after 3 floors down in the dungeon: 3 wheat. You have 0.", "the log says what the seed grows into (%s)" % main.log_lines.back())
+	bar._seed_buttons.sapling.pressed.emit()
+	check(bar.seed_kind == "sapling" and bar._seed_buttons.sapling.button_pressed and not bar._seed_buttons.wheat.button_pressed, "a click picks the seed")
+	check(main.log_lines.back() == "Plant saplings: Grows into a tree after 3 floors down in the dungeon. You have 0.", "and the log says what a sapling does (%s)" % main.log_lines.back())
+	for b in bar._seed_buttons.values():
+		var was: bool = b.button_pressed
+		b.set_pressed_no_signal(false)
+		var unpicked: Vector2 = b.get_minimum_size()
+		b.set_pressed_no_signal(true)
+		check(b.get_minimum_size() == unpicked, "a picked %s button needs no more room" % b.text)
+		b.set_pressed_no_signal(was)
+	bar.pick_seed("wheat")
+
+	# Planting a seed on open ground, with no turn passing. A click with
+	# Plant picked digs it up again; with anything else picked, it stays.
+	var row := 10  # open ground from x = 1 to 29 in LAYOUT
+	var a := Vector2i(12, row)
+	var b := Vector2i(14, row)
+	player.place(Vector2i(10, row))
+	check(main._farmer_can_stand(a) and not main._farmer_can_stand(Vector2i(11, 9)), "the farmer can stand on open ground, but not next to a tree")
+	check(not main._build_at(a) and not main.planted.has(a) and main.log_lines.back() == "You have no wheat seeds. The farmer sells them when he visits.", "no seeds, nothing to plant (%s)" % main.log_lines.back())
+	main.seeds.wheat = 2
+	main.seeds.sapling = 1
+	main._refresh_hud()
+	check(bar._seed_buttons.wheat.text == "Wheat 2" and bar._seed_buttons.sapling.text == "Sapling 1" and bar._seed_buttons.potato.text == "Potato 0", "the seed buttons show how many you have")
+	var turn: int = main.turn
+	check(main._build_at(a) and main.planted[a] == {seed = "wheat", grown = 0} and main.seeds.wheat == 1 and main.turn == turn, "a click plants a wheat seed, and no turn passes")
+	check(main.floor_cells.has(a) and not main.astar.is_point_solid(a), "you and enemies can walk over it")
+	check(main._build_action(a) == "remove" and main._build_at(a) and not main.planted.has(a) and main.seeds.wheat == 2, "a click on it digs it up, and you get the seed back")
+	main._build_at(a)
+	bar.pick_kind("wall")
+	check(main._build_action(a) == "" and not main._build_at(a) and not main._take_down_at(a) and main.planted.has(a) and not main.built.has(a), "with something else picked, a click leaves it be, and nothing is built on it")
+	check(not main._farmer_can_stand(a), "and the farmer doesn't stand on it")
+	bar.pick_kind("plant")
+	bar.pick_seed("sapling")
+	check(main._build_at(b) and main.planted[b] == {seed = "sapling", grown = 0} and main.seeds.sapling == 0, "a sapling is planted like a seed")
+	var tree: Vector2i = main.base_props.keys().filter(func(c): return main.base_props[c] == "tree")[0]
+	for c in [main.spawn_point, main.stairs, player.grid_pos, tree, a]:
+		check(main._build_action(c) != "build", "nothing is planted on %s" % c)
+	var saved: Dictionary = Base.load_changes(path)
+	check(saved.planted == {a: {seed = "wheat", grown = 0}, b: {seed = "sapling", grown = 0}} and saved.seeds.wheat == 1, "what you plant is saved, and the seeds you have left")
+
+	# A crop that isn't ripe, you just walk over.
+	player.place(a + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == a and main.planted.has(a) and main.crops.wheat == 0, "walking onto wheat that isn't ripe leaves it be")
+
+	# It grows one stage for every floor you go down, and not at home.
+	main._new_floor()
+	check(main.planted[a].grown == 0 and main.planted[b].grown == 0, "nothing grows while you're at home")
+	main.food = {bread = 1, carrot_stick = 0, hot_potato = 2}
+	main._save_base()
+	player.place(main.stairs + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	check(main.depth == 1, "down the portal")
+	saved = Base.load_changes(path)
+	check(saved.planted[a].grown == 1 and saved.planted[b].grown == 1, "one floor down, everything you planted grows a stage")
+	check(saved.away and Farm.total(saved.food) == 0 and main.food == {bread = 1, carrot_stick = 0, hot_potato = 2}, "your food goes with you, and none is left at home")
+	main._descend()
+	main._descend()
+	main._descend()
+	saved = Base.load_changes(path)
+	check(main.depth == 4 and saved.planted[a].grown == Farm.GROW and saved.planted[b].grown == Farm.GROW, "ripe after 3 floors, and it stays ripe (%d)" % saved.planted[a].grown)
+	check(not Base.grow(path), "there's nothing left to grow")
+
+	# A light hook home: the wheat is ripe, the sapling is a tree, and your
+	# food is home with you.
+	main._hook_up()
+	check(main.in_base() and main.planted[a].grown == Farm.GROW, "home again, the wheat is ripe")
+	check(not main.planted.has(b) and main.base_props.get(b) == "tree" and not main.floor_cells.has(b) and main.astar.is_point_solid(b), "and the sapling has grown into a tree")
+	saved = Base.load_changes(path)
+	check(main.food == {bread = 1, carrot_stick = 0, hot_potato = 2} and saved.food == main.food and not saved.away, "your food is home with you, and saved")
+	check(saved.trees == [b] and saved.planted.keys() == [a], "the tree is saved as a tree")
+	main._new_floor()
+	check(main.base_props.get(b) == "tree" and main.planted.keys() == [a], "and loads as one")
+
+	# Harvest: walk onto it. A tree you grew chops down like any other.
+	player.place(a + Vector2i.LEFT)
+	turn = main.turn
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == a and not main.planted.has(a) and main.crops.wheat == Farm.HARVEST and main.turn == turn + 1, "walking onto ripe wheat harvests %d wheat" % Farm.HARVEST)
+	check(main.log_lines.back() == "You harvest 3 wheat.", "the log says so (%s)" % main.log_lines.back())
+	check(main._hud.text.get_slice("\n", 2).begins_with("Crops: Wheat 3   Food [E]: Bread 1, Hot Potato 2   Passives: "), "the bar shows your crops and food (%s)" % main._hud.text.get_slice("\n", 2))
+	saved = Base.load_changes(path)
+	check(saved.crops.wheat == Farm.HARVEST and saved.planted.is_empty(), "the harvest is saved")
+	var wood: int = main.wood
+	player.place(b + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	check(player.grid_pos == b + Vector2i.LEFT and not main.base_props.has(b) and main.wood == wood + Base.WOOD_PER_TREE + Cards.LUMBERJACK * player.stacks("lumberjack"), "the tree you grew chops down for wood")
+	check(Base.load_changes(path).trees.is_empty(), "and it's gone from the save")
+	# A click with Plant picked harvests a ripe crop too.
+	bar.pick_kind("plant")
+	main.planted[b] = {seed = "carrot", grown = Farm.GROW}
+	check(main._build_at(b) and not main.planted.has(b) and main.crops.carrot == Farm.HARVEST, "a click on a ripe crop harvests it")
+
+	# The crafting table: 50 wood, and walking into it opens it, with no turn.
+	bar.pick_kind("crafting_table")
+	var table := Vector2i(16, row)
+	main.wood = 49
+	check(not main._build_at(table) and main.log_lines.back() == "You need 50 wood to build a crafting table. You have 49.", "a crafting table costs 50 wood (%s)" % main.log_lines.back())
+	main.wood = 50
+	check(main._build_at(table) and main.built[table] == {kind = "crafting_table", tier = ""} and main.wood == 0 and not main.floor_cells.has(table), "then it's built, and stands in your way")
+	check(Builds.max_hp("crafting_table", "") == Builds.HP.wood and main._breakable(table), "raiders can break it")
+	main.crops.wheat = 7
+	main.crops.carrot = 3
+	main.crops.potato = 0
+	main.food.bread = 0
+	main.food.carrot_stick = 0
+	main.food.hot_potato = 0
+	player.place(table + Vector2i.LEFT)
+	turn = main.turn
+	press(main, KEY_RIGHT)
+	var ui = main._crafting_ui
+	check(main.state == main.State.CRAFTING and ui.visible and main.turn == turn and player.grid_pos == table + Vector2i.LEFT, "walking into it opens the crafting table, and no turn passes")
+	check(texts(ui).has("Takes 3 wheat.\n\nYou have 7 wheat and 0 Bread."), "the Bread card says what it takes and what you have (%s)" % [texts(ui)])
+	press(ui, KEY_1)
+	check(main.crops.wheat == 4 and main.food.bread == 1, "1 cooks a Bread from 3 wheat")
+	ui.cook(0, true)
+	check(main.crops.wheat == 1 and main.food.bread == 2, "with Shift, as much Bread as your wheat makes")
+	ui.cook(0)
+	check(main.crops.wheat == 1 and main.food.bread == 2, "1 wheat isn't enough for a Bread")
+	ui.cook(1, true)
+	check(main.crops.carrot == 0 and main.food.carrot_stick == 3, "3 carrots make 3 Carrot Sticks")
+	ui.cook(2)
+	check(main.food.hot_potato == 0, "no potatoes, no Hot Potato")
+	saved = Base.load_changes(path)
+	check(saved.food == main.food and saved.crops == main.crops, "what you cook is saved")
+	press(ui, KEY_ESCAPE)
+	check(main.state == main.State.PLAYER_TURN and not ui.visible, "Esc leaves the table")
+	check(main._take_down_at(table) and main.wood == 50, "taking it down gives the 50 wood back")
+
+	# Dying at home doesn't lose your food: it's at home.
+	player.hp = 1
+	player.take_damage(5)
+	check(main.state == main.State.DEAD and main.food.bread == 2 and Base.load_changes(path).food.bread == 2, "dying in your base keeps the food there")
+	main.state = main.State.PLAYER_TURN
+	player.hp = player.max_hp
+
+	# Eating in the dungeon: E eats what suits how hurt you are, and uses the
+	# turn. Then you wait 5 turns.
+	player.place(main.stairs + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	check(main.depth == 5 and main.food == {bread = 2, carrot_stick = 3, hot_potato = 0}, "your food comes down with you")
+	clear_enemies(main)
+	main.state = main.State.PLAYER_TURN
+	main._refresh_hud()
+	check(main._hud.text.get_slice("\n", 2).begins_with("Food [E]: Bread 2, Carrot Stick 3   Passives: "), "the bar shows your food, and not the crops at home (%s)" % main._hud.text.get_slice("\n", 2))
+	turn = main.turn
+	press(main, KEY_E)
+	check(main.turn == turn and main.food.bread == 2 and main.log_lines.back() == "You're not hungry: your HP is full.", "nothing to eat at full HP")
+	player.hp = 20
+	player.natural_counter = 0
+	press(main, KEY_E)
+	check(main.turn == turn + 1 and main.food.bread == 1 and player.hp == 35, "missing 20 HP, E eats a Bread: +15 HP, and it uses a turn")
+	check(main.log_lines.has("You eat the Bread and heal 15 HP."), "the log says so")
+	check(main._hud.text.get_slice("\n", 2).begins_with("Food [E] (5): Bread 1, Carrot Stick 3"), "then the bar shows the turns until you can eat again (%s)" % main._hud.text.get_slice("\n", 2))
+	for i in 4:
+		press(main, KEY_SPACE)
+	turn = main.turn
+	press(main, KEY_E)
+	check(main.turn == turn and main.food.carrot_stick == 3 and main.log_lines.back() == "You can eat again in 1 turn.", "4 turns later you can't eat yet (%s)" % main.log_lines.back())
+	press(main, KEY_SPACE)
+	turn = main.turn
+	press(main, KEY_E)
+	check(main.turn == turn + 1 and main.food.carrot_stick == 2 and main.food.bread == 1, "5 turns later you can: missing 5 HP, a Carrot Stick")
+	Keybinds.bind("eat", 0, KEY_F)
+	player.hp = 20
+	main.eat_wait = 0
+	press(main, KEY_E)
+	check(main.food.bread == 1, "E does nothing once F eats")
+	press(main, KEY_F)
+	check(main.food.bread == 0, "F eats")
+	Keybinds.reset()
+	main.food = Farm.none(Farm.FOODS)
+	main.eat_wait = 0
+	turn = main.turn
+	press(main, KEY_E)
+	check(main.turn == turn and main.log_lines.back() == "You have no food. Cook some at a crafting table in your base.", "no food, nothing to eat")
+	# Dying in the dungeon loses the food you carry.
+	main.food = {bread = 2, carrot_stick = 0, hot_potato = 1}
+	player.hp = 1
+	player.take_damage(5)
+	check(main.state == main.State.DEAD and Farm.total(main.food) == 0 and main.log_lines.has("You lost the 2 Bread and 1 Hot Potato you were carrying."), "dying in the dungeon loses the food you carry")
+	main.state = main.State.PLAYER_TURN
+	player.hp = player.max_hp
+
+	# The farmer: he may be visiting when you're back from the dungeon.
+	main.farmer_chance = 1.0
+	main._hook_up()
+	var at: Vector2i = main.farmer
+	check(at != main.NOWHERE and main._dist(at, main.spawn_point) <= Farm.FARMER_NEAR, "at a 100%% chance he's visiting when you're back, near where you appear (%s)" % at)
+	var open := true
+	for x in range(at.x - 1, at.x + 2):
+		for y in range(at.y - 1, at.y + 2):
+			open = open and main.floor_cells.has(Vector2i(x, y))
+	check(open and not main.planted.has(at) and main._cheb(at, main.stairs) > 1, "he stands with ground all around him, so he's never in the way")
+	check(main.astar.is_point_solid(at) and main._raid_cost(at) == 0.0 and not main._can_land(at) and main._build_action(at) == "", "enemies and raiders can't walk through him, Dash can't land on him, and nothing is built on him")
+	check(main.log_lines.back() == "The farmer is visiting! Walk into him to buy seeds and sell your crops.", "the log says he's here (%s)" % main.log_lines.back())
+	check(Base.load_changes(path).farmer == at, "he's saved")
+	main.farmer_chance = 0.0
+	main._new_floor()
+	check(main.farmer == at, "so he's still there if you quit and come back")
+	# Walking into him opens his stall. The first time, he gives you seeds.
+	main.seeds = Farm.none(Farm.SEEDS)
+	main.crops.wheat = 4
+	main.crops.carrot = 0
+	player.coins = 5
+	player.place(at + Vector2i.LEFT)
+	turn = main.turn
+	press(main, KEY_RIGHT)
+	var stall = main._farmer_ui
+	check(main.state == main.State.FARMER and stall.visible and main.turn == turn and player.grid_pos == at + Vector2i.LEFT, "walking into him opens his stall, and no turn passes")
+	check(main.met_farmer and main.seeds == {wheat = 3, carrot = 1, potato = 1, sapling = 0}, "the first time, he gives you 3 wheat seeds, 1 carrot seed and 1 potato seed")
+	check(main.log_lines.has("The farmer gives you 3 wheat seeds, 1 carrot seed and 1 potato seed to get you started."), "and says so")
+	press(stall, KEY_1)
+	check(main.seeds.wheat == 4 and player.coins == 3, "1 buys a wheat seed for 2 coins")
+	stall.trade(3, true)
+	check(main.seeds.sapling == 1 and player.coins == 0, "with Shift, as many saplings as you can pay for: 1 for 3 coins")
+	stall.trade(1)
+	check(main.seeds.carrot == 1 and player.coins == 0, "no coins, no seeds")
+	press(stall, KEY_5)
+	check(main.crops.wheat == 3 and player.coins == 1, "5 sells a wheat for 1 coin")
+	stall.trade(4, true)
+	check(main.crops.wheat == 0 and player.coins == 4, "with Shift, he buys all of it")
+	stall.trade(5)
+	check(player.coins == 4, "no carrots, nothing to sell")
+	stall.trade(2, true)
+	check(main.seeds.potato == 3 and player.coins == 0, "with Shift, 4 coins buy 2 potato seeds")
+	saved = Base.load_changes(path)
+	check(saved.seeds == main.seeds and saved.crops == main.crops and saved.met_farmer, "it's all saved")
+	press(stall, KEY_ESCAPE)
+	check(main.state == main.State.PLAYER_TURN and not stall.visible, "Esc leaves his stall")
+	var seeds_now: Dictionary = main.seeds.duplicate()
+	press(main, KEY_RIGHT)
+	check(main.state == main.State.FARMER and main.seeds == seeds_now, "his seeds are a gift only once")
+	stall._close()
+	# He goes home when you go down the portal, and isn't always there.
+	player.place(main.stairs + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	check(main.depth == 6 and Base.load_changes(path).farmer == null, "he leaves when you go down the portal")
+	main._hook_up()
+	check(main.farmer == main.NOWHERE, "at a 0% chance he doesn't come")
+
+	# Building where a tree was: the campfire is still there when the base
+	# loads again (and the tree doesn't come back).
+	var stump: Vector2i = main.NOWHERE
+	for c in main.base_props:
+		if stump == main.NOWHERE and main.base_props[c] == "tree" and Base.tile(c) == "T" and main.floor_cells.has(c + Vector2i.LEFT):
+			stump = c
+	player.place(stump + Vector2i.LEFT)
+	press(main, KEY_RIGHT)
+	bar.pick_kind("campfire")
+	main.wood = 10
+	check(main._build_at(stump) and main.base_props.get(stump) == "campfire", "a campfire built where a tree was")
+	main._new_floor()
+	check(main.built.get(stump, {}).get("kind", "") == "campfire" and main.base_props.get(stump) == "campfire", "is still there when the base loads again")
+
+	# Odd things in the save are skipped, and an older save has no farming.
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({version = 3, wood = 5}))
+	f.close()
+	main._new_floor()
+	check(main.wood == 5 and Farm.total(main.seeds) == 0 and main.planted.is_empty() and main.farmer == main.NOWHERE, "an older save loads with nothing planted and no seeds")
+	f = FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({planted = [{cell = [12, 10], seed = "banana"}, {cell = [13, 10], seed = "wheat", grown = 99}, {cell = "x", seed = "wheat"}],
+		seeds = {wheat = -4, carrot = "x", potato = 2}, food = {bread = 1.0}, farmer = [1], away = "yes", trees = [[1], "x"]}))
+	f.close()
+	saved = Base.load_changes(path)
+	check(saved.planted == {Vector2i(13, 10): {seed = "wheat", grown = Farm.GROW}} and saved.seeds == {wheat = 0, carrot = 0, potato = 2, sapling = 0}, "odd plants and seeds are skipped (%s, %s)" % [saved.planted, saved.seeds])
+	check(saved.food.bread == 1 and saved.farmer == null and not saved.away and saved.trees.is_empty(), "and so are an odd farmer, trees and away")
+	check(Base.reset_save(path) and Base.load_changes(path).planted.is_empty() and Farm.total(Base.load_changes(path).crops) == 0, "Reset base progress takes what you planted and your crops")
+
+	DirAccess.remove_absolute(path)
+	bar.pick_kind("wall")
+	main.depth = 0
+	main.return_depth = 0
+	main._new_floor()
+	main.state = main.State.PLAYER_TURN
+	player.max_hp = max_hp
+	player.hp = max_hp
+	player.xp_to_next = xp_to_next

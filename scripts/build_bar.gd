@@ -2,21 +2,25 @@ extends PanelContainer
 ## The build bar over the bottom of the map in your base (see main.gd). Pick
 ## what a click on the map builds (Builds.KINDS), and what walls, gates,
 ## spikes and barricades are made of (Builds.TIERS). The material buttons
-## show how much of each you have. It's mouse only: the number keys stay for
-## your skills.
+## show how much of each you have. With Plant picked, the seeds you can plant
+## (Farm.SEEDS) take the material buttons' place, with how many you have.
+## It's mouse only: the number keys stay for your skills.
 
 signal picked(kind: String, tier: String)
 signal hovered  # the mouse came onto the bar, so it's off the map
 
 const Builds := preload("res://scripts/builds.gd")
+const Farm := preload("res://scripts/farm.gd")
 const HEIGHT := 44
-const SHORT_NAMES := {spawn = "Spawn"}  # names too long for their button
+const SHORT_NAMES := {crafting_table = "Table", spawn = "Spawn"}  # names too long for their button
 const GOLD := Color(1.0, 0.84, 0.3)
 
 var kind := "wall"
 var tier := "wood"
+var seed_kind := "wheat"  # what Plant plants
 var _kind_buttons := {}
 var _tier_buttons := {}
+var _seed_buttons := {}
 
 
 func _init() -> void:
@@ -57,7 +61,23 @@ func _init() -> void:
 		b.pressed.connect(pick_tier.bind(t))
 		row.add_child(b)
 		_tier_buttons[t] = b
+	var seeds := ButtonGroup.new()
+	for s in Farm.SEEDS:
+		var b := _button(_seed_name(s), seeds)
+		b.tooltip_text = "%s: %s The farmer sells them." % [Farm.SEEDS[s].name, Farm.grows_into(s)]
+		var path := "res://art/seeds_%s.png" % s
+		if ResourceLoader.exists(path):
+			b.icon = load(path)
+			b.expand_icon = true
+		b.pressed.connect(pick_seed.bind(s))
+		row.add_child(b)
+		_seed_buttons[s] = b
 	_show_pick()
+
+
+## "Wheat", "Sapling": a seed's name on its button.
+static func _seed_name(s: String) -> String:
+	return Farm.SEEDS[s].name.get_slice(" ", 0)
 
 
 ## A toggle button in `group`. It never takes the keyboard focus, so the
@@ -104,19 +124,34 @@ func pick_tier(t: String) -> void:
 	picked.emit(kind, tier)
 
 
+## Picks the seed Plant plants.
+func pick_seed(s: String) -> void:
+	seed_kind = s
+	_show_pick()
+	picked.emit(kind, tier)
+
+
 ## The picked buttons pressed, the material buttons only usable for things
-## made of them (the rest always cost wood), and each button's tooltip.
+## made of them (the rest always cost wood), the seeds in their place while
+## Plant is picked, and each button's tooltip.
 func _show_pick() -> void:
 	var tiered: bool = Builds.KINDS[kind].tiered
+	var planting := kind == "plant"
 	for k in _kind_buttons:
 		_kind_buttons[k].set_pressed_no_signal(k == kind)
 		_kind_buttons[k].tooltip_text = Builds.describe(k, tier)
 	for t in _tier_buttons:
 		_tier_buttons[t].set_pressed_no_signal(tiered and t == tier)
 		_tier_buttons[t].disabled = not tiered
+		_tier_buttons[t].visible = not planting
+	for s in _seed_buttons:
+		_seed_buttons[s].set_pressed_no_signal(s == seed_kind)
+		_seed_buttons[s].visible = planting
 
 
-## Shows how much of each material you have on its button.
-func show_stock(wood: int, materials: Dictionary) -> void:
+## Shows how much of each material, and each seed, you have on its button.
+func show_stock(wood: int, materials: Dictionary, seeds := {}) -> void:
 	for t in _tier_buttons:
 		_tier_buttons[t].text = "%s %d" % [t.capitalize(), wood if t == "wood" else materials.get(t, 0)]
+	for s in _seed_buttons:
+		_seed_buttons[s].text = "%s %d" % [_seed_name(s), seeds.get(s, 0)]
