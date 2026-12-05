@@ -10,10 +10,11 @@ extends RefCounted
 ##   O  the portal down to depth 1
 ##   @  where you appear
 ## Players chop trees, mine rocks and ore, and build with the mouse (see
-## builds.gd): walls, gates, spikes and barricades, more campfires, soil on
-## water, and moving the portal and the spot where they appear. Only those
-## changes (and their materials) are saved, so LAYOUT can still be edited
-## later without wiping anyone's base.
+## builds.gd): walls, gates, spikes and barricades, more campfires, a
+## crafting table, soil on water, and moving the portal and the spot where
+## they appear. They plant seeds too (see farm.gd). Only those changes (and
+## their materials, seeds, crops and food) are saved, so LAYOUT can still be
+## edited later without wiping anyone's base.
 ##
 ## The land: LAYOUT is the middle plot of a 3 x 3 grid of plots, each the size
 ## of LAYOUT. The 8 around it are bought with wood at the campfire
@@ -25,6 +26,7 @@ extends RefCounted
 ## and north have negative cells.
 
 const Builds := preload("res://scripts/builds.gd")
+const Farm := preload("res://scripts/farm.gd")
 
 const LAYOUT: Array[String] = [
 	"TTTT.....TT.....TTT......TTTTT",
@@ -266,17 +268,26 @@ static func plot_spawns(rows: Array, count: int) -> Array:
 ## - plots: the land they bought (plot -> rows, see make_plot)
 ## - enemies: the ones still on it, {kind, depth, elite, hp, cell, plot},
 ##   where plot is the one it came with
+## - planted: cell -> {seed, grown} for what they planted (see farm.gd), and
+##   trees: the cells of the trees their saplings grew into
+## - seeds, crops and food: how many of each they have (see farm.gd). Food
+##   is only in the save while it's at home: they take it into the dungeon
+## - farmer: the farmer's cell while he's visiting, or null
+## - away: true from when they go down the portal until they're home again
+## - met_farmer: true once the farmer has given them his seeds
 ## All empty, and no materials, when there's no save yet. Anything odd in
 ## the file is skipped.
 static func load_changes(path: String) -> Dictionary:
 	var changes := {chopped = [], removed = [], filled = [], built = {}, spawn = null, portal = null,
-		wood = 0, materials = Builds.no_materials(), plots = {}, enemies = []}
+		wood = 0, materials = Builds.no_materials(), plots = {}, enemies = [], planted = {}, trees = [],
+		seeds = Farm.none(Farm.SEEDS), crops = Farm.none(Farm.CROPS), food = Farm.none(Farm.FOODS),
+		farmer = null, away = false, met_farmer = false}
 	if not FileAccess.file_exists(path):
 		return changes
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if typeof(data) != TYPE_DICTIONARY:
 		return changes
-	for key in ["chopped", "removed", "filled"]:
+	for key in ["chopped", "removed", "filled", "trees"]:
 		changes[key] = _cells(data.get(key))
 	for c in _cells(data.get("placed")):
 		changes.built[c] = {kind = "wall", tier = "wood"}
@@ -292,7 +303,7 @@ static func load_changes(path: String) -> Dictionary:
 			if Builds.KINDS[kind].tiered and tier not in Builds.TIERS:
 				continue
 			changes.built[Vector2i(int(v.cell[0]), int(v.cell[1]))] = {kind = kind, tier = tier}
-	for key in ["spawn", "portal"]:
+	for key in ["spawn", "portal", "farmer"]:
 		if _is_cell(data.get(key)):
 			changes[key] = Vector2i(int(data[key][0]), int(data[key][1]))
 	changes.wood = _count(data.get("wood"))
@@ -300,6 +311,18 @@ static func load_changes(path: String) -> Dictionary:
 	if typeof(materials) == TYPE_DICTIONARY:
 		for m in Builds.MATERIALS:
 			changes.materials[m] = _count(materials.get(m))
+	for key in ["seeds", "crops", "food"]:
+		var pile = data.get(key)
+		if typeof(pile) == TYPE_DICTIONARY:
+			for id in changes[key]:
+				changes[key][id] = _count(pile.get(id))
+	var planted = data.get("planted", [])
+	if typeof(planted) == TYPE_ARRAY:
+		for v in planted:
+			if typeof(v) == TYPE_DICTIONARY and _is_cell(v.get("cell")) and Farm.SEEDS.has(v.get("seed")):
+				changes.planted[Vector2i(int(v.cell[0]), int(v.cell[1]))] = {seed = v.seed, grown = mini(_count(v.get("grown")), Farm.GROW)}
+	changes.away = _flag(data.get("away"))
+	changes.met_farmer = _flag(data.get("met_farmer"))
 	var plots = data.get("plots", {})
 	if typeof(plots) == TYPE_DICTIONARY:
 		for key in plots:
@@ -328,6 +351,11 @@ static func _cells(v) -> Array:
 			if _is_cell(c):
 				cells.append(Vector2i(int(c[0]), int(c[1])))
 	return cells
+
+
+## A saved yes or no: false unless it's true.
+static func _flag(v) -> bool:
+	return typeof(v) == TYPE_BOOL and v
 
 
 ## A saved amount: a whole number, 0 or more.
@@ -362,39 +390,69 @@ static func _is_plot(rows) -> bool:
 
 ## Saves how `base` differs from LAYOUT and the bought plots' rows (see
 ## load_changes). `base` has the land, floor_cells, props (the trees, rocks,
-## ore, water and campfires still standing), built, spawn and portal (cells),
-## wood, materials, and enemies (already in the saved form). Returns false if
-## the file can't be written.
+## ore, water and campfires standing now), built, spawn and portal (cells),
+## wood, materials, enemies (already in the saved form), planted, seeds,
+## crops, food, farmer (a cell or null), away and met_farmer. Returns false
+## if the file can't be written.
 static func save_changes(path: String, base: Dictionary) -> bool:
 	var land: Dictionary = base.land
 	var chopped := []
 	var removed := []
 	var filled := []
+	var trees := []
 	for p in owned(land):
 		var r := plot_rect(p)
 		for y in range(r.position.y, r.end.y):
 			for x in range(r.position.x, r.end.x):
 				var c := Vector2i(x, y)
 				var ch := tile(c, land)
-				if ch in ["T", "R", "I"] and not base.props.has(c):
+				var prop: String = base.props.get(c, "")
+				# What's there now can be something else: a campfire built where
+				# a rock was, or a tree grown from a sapling.
+				if ch in ["T", "R", "I"] and prop != PROPS[ch]:
 					chopped.append([x, y])
-				elif ch == "~" and not base.props.has(c):
+				elif ch == "~" and prop != "water":
 					filled.append([x, y])
-				elif ch == "#" and base.floor_cells.has(c):
+				elif ch == "#" and (base.floor_cells.has(c) or prop != ""):
 					removed.append([x, y])
+				if prop == "tree" and ch != "T":
+					trees.append([x, y])
 	var built := []
 	for c in base.built:
 		built.append({cell = [c.x, c.y], kind = base.built[c].kind, tier = base.built[c].tier})
 	var plots := {}
 	for p in land:
 		plots["%d,%d" % [p.x, p.y]] = land[p]
+	var planted := []
+	for c in base.planted:
+		planted.append({cell = [c.x, c.y], seed = base.planted[c].seed, grown = base.planted[c].grown})
 	var data := {chopped = chopped, removed = removed, filled = filled, built = built, wood = base.wood,
-		materials = base.materials, plots = plots, enemies = base.enemies}
+		materials = base.materials, plots = plots, enemies = base.enemies, planted = planted, trees = trees,
+		seeds = base.seeds, crops = base.crops, food = base.food, away = base.away, met_farmer = base.met_farmer}
 	if base.spawn != layout_cell("@"):
 		data.spawn = [base.spawn.x, base.spawn.y]
 	if base.portal != layout_cell("O"):
 		data.portal = [base.portal.x, base.portal.y]
+	if base.farmer != null:
+		data.farmer = [base.farmer.x, base.farmer.y]
 	return _write(path, data)
+
+
+## One more floor down in the dungeon: everything planted in the base saved
+## at `path` grows one stage, up to Farm.GROW. False if nothing grew (or the
+## file can't be written).
+static func grow(path: String) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if typeof(data) != TYPE_DICTIONARY or typeof(data.get("planted")) != TYPE_ARRAY:
+		return false
+	var grew := false
+	for v in data.planted:
+		if typeof(v) == TYPE_DICTIONARY and _count(v.get("grown")) < Farm.GROW:
+			v.grown = _count(v.get("grown")) + 1
+			grew = true
+	return grew and _write(path, data)
 
 
 ## Where `ch` is in LAYOUT: "@" for the spot you appear on, "O" for the portal.
@@ -406,19 +464,20 @@ static func layout_cell(ch: String) -> Vector2i:
 	return Vector2i.ZERO
 
 
-## Puts the saved base back to LAYOUT with no wood, no other materials and no
-## land around it, as on your first run. Writes an empty save rather than
-## deleting the file: the browser build keeps a file once it's written, but
-## can miss a delete. False if it can't be written.
+## Puts the saved base back to LAYOUT with no wood, no other materials, no
+## land around it and nothing planted, as on your first run. Writes an empty
+## save rather than deleting the file: the browser build keeps a file once
+## it's written, but can miss a delete. False if it can't be written.
 static func reset_save(path: String) -> bool:
-	return _write(path, {chopped = [], removed = [], filled = [], built = [], wood = 0, materials = Builds.no_materials(), plots = {}, enemies = []})
+	return _write(path, {chopped = [], removed = [], filled = [], built = [], wood = 0, materials = Builds.no_materials(), plots = {}, enemies = [],
+		planted = [], trees = [], seeds = Farm.none(Farm.SEEDS), crops = Farm.none(Farm.CROPS), food = Farm.none(Farm.FOODS)})
 
 
 static func _write(path: String, data: Dictionary) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return false
-	data.version = 3
+	data.version = 4
 	f.store_string(JSON.stringify(data))
 	f.close()
 	return true

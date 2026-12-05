@@ -10,10 +10,13 @@ const GOLD := Color(1.0, 0.84, 0.3)
 var _cards: Array = []
 var _row: HBoxContainer
 var _title: Label
+var _coin_tex: Texture2D  # art/coin.png, for prices (the shop and the farmer)
 
 
 func _ready() -> void:
 	layer = 10
+	if ResourceLoader.exists("res://art/coin.png"):
+		_coin_tex = load("res://art/coin.png")
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.65)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -113,6 +116,34 @@ func _label(text: String, font_size: int, col: Color) -> Label:
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_color", col)
+	return l
+
+
+## Coin icon followed by text, added to `row` (until art/coin.png exists,
+## the text says "coins").
+func _fill_coin_row(row: HBoxContainer, text: String, font_size: int, col: Color) -> void:
+	if _coin_tex:
+		var icon := TextureRect.new()
+		icon.texture = _coin_tex
+		icon.custom_minimum_size = Vector2(32, 32)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(icon)
+	else:
+		text += " coins"
+	row.add_child(_plain_label(text, font_size, col))
+
+
+## Text with a dark outline, for prices and counts under the cards.
+func _plain_label(text: String, font_size: int, col: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 4)
 	return l
 
 
