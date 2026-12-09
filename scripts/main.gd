@@ -3127,14 +3127,16 @@ func _build_hud() -> void:
 	_purse_label.add_theme_font_size_override("font_size", 20)
 	_purse_label.add_theme_color_override("font_color", ink)
 	purse.add_child(_purse_label)
-	# The build bar over the bottom of the map, in your base.
+	# The build bar over the bottom of the map, in your base. It's added before
+	# it's sized: until then its buttons don't have their theme (icon and font
+	# size), so they'd measure too wide and keep it wider than the screen.
 	_build_bar = BuildBar.new()
+	layer.add_child(_build_bar)
 	_build_bar.position = Vector2(0, H * TILE - BuildBar.HEIGHT)
 	_build_bar.size = Vector2(W * TILE, BuildBar.HEIGHT)
 	_build_bar.visible = false
 	_build_bar.picked.connect(_on_build_picked)
 	_build_bar.hovered.connect(_off_map)
-	layer.add_child(_build_bar)
 	# Minimap in the top-right corner of the map, shown on big floors.
 	_minimap = Control.new()
 	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE  # clicks go through to the map

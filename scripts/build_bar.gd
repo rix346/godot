@@ -12,6 +12,7 @@ signal hovered  # the mouse came onto the bar, so it's off the map
 const Builds := preload("res://scripts/builds.gd")
 const Farm := preload("res://scripts/farm.gd")
 const HEIGHT := 44
+const ICON := 16  # the material and seed pictures on the buttons: half size, like coins on the floor
 const SHORT_NAMES := {crafting_table = "Table", spawn = "Spawn"}  # names too long for their button
 const GOLD := Color(1.0, 0.84, 0.3)
 
@@ -37,7 +38,7 @@ func _init() -> void:
 	bg.content_margin_right = 8
 	add_theme_stylebox_override("panel", bg)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
+	row.add_theme_constant_override("separation", 2)  # snug, so the buttons still fit with 3-digit counts
 	row.mouse_filter = Control.MOUSE_FILTER_PASS
 	add_child(row)
 	var kinds := ButtonGroup.new()
@@ -57,7 +58,7 @@ func _init() -> void:
 		var path := "res://art/%s.png" % t
 		if ResourceLoader.exists(path):
 			b.icon = load(path)
-			b.expand_icon = true
+			b.add_theme_constant_override("icon_max_width", ICON)
 		b.pressed.connect(pick_tier.bind(t))
 		row.add_child(b)
 		_tier_buttons[t] = b
@@ -68,7 +69,7 @@ func _init() -> void:
 		var path := "res://art/seeds_%s.png" % s
 		if ResourceLoader.exists(path):
 			b.icon = load(path)
-			b.expand_icon = true
+			b.add_theme_constant_override("icon_max_width", ICON)
 		b.pressed.connect(pick_seed.bind(s))
 		row.add_child(b)
 		_seed_buttons[s] = b
