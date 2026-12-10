@@ -4,7 +4,7 @@ A turn-based dungeon crawler made in Godot. Every run starts in your base, a cal
 
 ![Title screen](docs/title.png)
 
-**Contents:** [Running the game](#running-the-game) · [How to play](#how-to-play) · [Controls](#controls) · [Options](#options) · [Your base](#your-base) · [Building](#building) · [Raids](#raids) · [Campfire](#campfire) · [Farming](#farming) · [Enemies](#enemies) · [Boss floors](#boss-floors) · [Big floors](#big-floors) · [Coins and the shop](#coins-and-the-shop) · [Wishing well](#wishing-well) · [Light hook](#light-hook) · [Cards](#cards) · [Weapons](#weapons) · [Skills](#skills) · [Passives](#passives) · [Adding art](#adding-art) · [For developers](#for-developers) · [Credits](#credits)
+**Contents:** [Running the game](#running-the-game) · [How to play](#how-to-play) · [Controls](#controls) · [Options](#options) · [Saving](#saving) · [Your base](#your-base) · [Building](#building) · [Raids](#raids) · [Campfire](#campfire) · [Farming](#farming) · [Enemies](#enemies) · [Boss floors](#boss-floors) · [Big floors](#big-floors) · [Coins and the shop](#coins-and-the-shop) · [Wishing well](#wishing-well) · [Light hook](#light-hook) · [Cards](#cards) · [Weapons](#weapons) · [Skills](#skills) · [Passives](#passives) · [Adding art](#adding-art) · [For developers](#for-developers) · [Credits](#credits)
 
 ---
 
@@ -24,7 +24,7 @@ You need **Godot 4.5 or newer** (we use 4.7). Use the normal version, not the .N
    | Mac | ⌘B | ⌘. |
    | Windows / Linux | F5 | F8 |
 
-The game opens on the title screen. Press **Play** to start, or **Options** to change the keys.
+The game opens on the title screen. Press **Play** to start (it says **Continue** when you have a run to carry on), or **Options** to change the keys or get a [save code](#save-codes).
 
 ### Getting updates
 
@@ -53,7 +53,8 @@ To try a change before it's merged, go to **Current Branch → Pull Requests**, 
 - **Light hook.** From depth 2, a light hook sometimes shows up when you clear a floor, and always on a boss floor. Step on it to go up to your base in the middle of a run, then take the portal back down. See [Light hook](#light-hook).
 - **Fog of war.** You see 7 tiles around you, and walls block your view. Places you've already seen stay on the map, darker.
 - **Level up.** Kills give XP. Each level-up pauses the game and offers **3 cards**, and you pick one. Each level needs a bit more XP than the last.
-- **Dying.** The run is over, and your coins and the materials and food you're carrying are lost. Press **R** to go back to your base and start a new run, or **Esc** to go back to the menu.
+- **Saving.** Your run is saved as you play, so you can close the game (or the browser tab) whenever you like, and **Continue** on the title screen carries on where you left off. A [save code](#save-codes) moves your progress to another browser or computer. See [Saving](#saving).
+- **Dying.** The run is over, and its save with it. Your coins and the materials and food you're carrying are lost. Press **R** to go back to your base and start a new run, or **Esc** to go back to the menu.
 
 The bar at the bottom shows depth, turn, HP, attack, level, XP, enemies left, your weapon, skills, food (once you have some), passives, your wishes (once you've made one) and the last few combat messages. In the dungeon it also shows the materials you're carrying. In your base it shows your wood (and your stone, steel and obsidian, once you have some) instead of the depth and turn, your crops next to your food, and the enemies left on your land, if there are any. During a raid it shows the wave and how many raiders are left, or how many turns until the next wave, and the raid's [heat](#heat) if it has any. Your coins are in its top-right corner.
 
@@ -87,7 +88,7 @@ These are the default keys. You can change the keys for moving, waiting, skills 
 | Walk into the farmer | Buy seeds and sell your crops (doesn't use a turn) |
 | Step on the light hook | Go up to your base in the middle of a run |
 | R | Go back to your base after dying, or reroll the shop's cards (5 coins) |
-| Esc | Leave the shop, the well, the crafting table or the farmer, cancel Break Wall, or go back to the title screen |
+| Esc | Leave the shop, the well, the crafting table or the farmer, cancel Break Wall, or go back to the title screen (your run is saved) |
 
 ---
 
@@ -99,7 +100,28 @@ Press **Options** on the title screen.
 
 - **Change a key.** Click a key, then press the new key for it. Each action can have two keys, and **Backspace** clears one. A key only does one thing, so if it was already in use, it moves over and the screen says where from. **Default keys** puts every key back. Your keys are saved, so they stay after you quit.
 - **Keys you can't change:** Esc, R (after dying and in the shop), Shift (at the crafting table and the farmer) and the number keys that pick a card: 1, 2, 3 on the level-up and shop screens and at the crafting table, 1-4 at the wishing well, and 1-7 at the farmer.
+- **Save code.** All your progress as one line of text, to copy and keep somewhere safe, or to load in another browser or on another computer. See [Save codes](#save-codes).
 - **Reset base progress.** Starts your base over: everything you built and planted, the trees, rocks and ore you cleared, your wood, stone, steel and obsidian, your seeds, crops and food, and the land you bought are gone, and the base is back to how it was on your first run. It asks first, and its **Yes** button only works after a 5-second countdown, so you have time to think it over. Your keys stay as they are.
+
+---
+
+## Saving
+
+Your run is saved as you play: a moment after you stop moving, every 10 turns while you keep going, when you take the stairs or a light hook, and when you go back to the menu with **Esc**. So you can close the game, or the browser tab, whenever you like.
+
+- **Continue.** While you have a run going, **Play** on the title screen says **Continue**, and you carry on just where you were: the same floor and the places you've seen on it, every enemy where it was and as hurt as it was (the Cow even keeps winding up its attack), the coins, materials and bear traps on the floor, the shop and the well, your HP, cards, skills, coins, wishes and food, and a level-up you hadn't picked a card for yet. In your base, a raid carries on from the same wave.
+- **Dying ends the run,** and its save, so Play starts a new one. Your base, your stats and your keys are saved on their own, and they stay.
+- **In the browser** (on itch.io), it's all saved in your browser, so it's still there when you come back, but only in that browser on that computer. Private windows and clearing your browsing data lose it, and so can privacy settings that block saving in games that run inside another page (like Safari's "Prevent cross-site tracking"). A save code keeps it safe.
+
+### Save codes
+
+![The Save code box in Options, with a code picked out and copied](docs/save-code.png)
+
+A save code is all your progress (your base, your run, your stats and your keys) as one line of text. Keep it as a backup, or use it to carry on in another browser or on another computer.
+
+- **Get yours:** Options → **Save code**. It's picked out already, so press **Copy** (or Ctrl+C, Cmd+C on a Mac) and paste it somewhere safe, like a note or a message to yourself. A code is your progress at the moment you made it, so make a new one after you've played.
+- **Load one:** Options → Save code → **Load a code**, paste it into the box (Ctrl+V, Cmd+V on a Mac) and press **Load**. It tells you what run the code holds and asks first, because the code's progress takes the place of everything you have there now. Then press **Continue** on the title screen.
+- **It can't be changed by hand.** A code looks like random letters, and it's signed: a code with even one letter changed, or one that was cut off when it was copied, doesn't load. Spaces and line breaks in it don't matter.
 
 ---
 
@@ -543,8 +565,11 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 
 | File | What's in it |
 |---|---|
-| `scenes/title.tscn`, `scripts/title.gd` | Title screen (Play / Options / Credits / Exit). Credits text is `CREDITS` |
-| `scripts/options_ui.gd` | The Options screen: changing keys, and resetting the base (`RESET_WAIT` is the countdown before it works) |
+| `scenes/title.tscn`, `scripts/title.gd` | Title screen (Play, or Continue when there's a saved run / Options / Credits / Exit). Credits text is `CREDITS` |
+| `scripts/options_ui.gd` | The Options screen: changing keys, save codes, and resetting the base (`RESET_WAIT` is the countdown before it works) |
+| `scripts/run_save.gd` | Saving your run: the file (`SAVE_PATH`), how often (`AUTOSAVE_EVERY` turns, and `IDLE_SAVE` seconds after you stop), the save's `VERSION`, and reading it back with anything odd in it skipped |
+| `scripts/save_code.gd` | Save codes: making one from the save files, and reading, checking (`SECRET`) and loading one |
+| `scripts/code_box.gd` | The box in Options that a save code is shown in and pasted into. In the browser it's a text box on the web page, laid over the game, since the game can't always use the clipboard inside itch.io's page |
 | `scripts/keybinds.gd` | The keys you can change (`ACTIONS`, with their defaults), and saving them |
 | `scripts/scroll.gd` | The parchment scroll that the title screen and Options are drawn on |
 | `scenes/main.tscn`, `scripts/main.gd` | The base (chopping trees, breaking rocks and mining ore, building, buying land and its enemies, raids, farming and the farmer), dungeon generation (rooms, big floors, and caves on boss floors), the camera and minimap, fog of war, turn loop, combat, weapons, skills, coins, materials (drops, and carrying them home), shop, wishing well and what the wishes change, light hook, eating, HUD |
@@ -567,11 +592,11 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 | `scripts/crafting_ui.gd` | The crafting table screen |
 | `scripts/farmer_ui.gd` | The farmer's screen |
 | `tools/sim.gd` | Headless bot that plays random turns (smoke test) |
-| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), the title menu, the campfire (counting and saving stats, Stories, burning cards), that burning any card undoes it, buying land (prices, where you can buy, the map and minimap, the land's enemies following you and going back to their land, saving and killing them, building on it, its rocks and ore), building (every kind and material, what it costs and gives back, gates, spikes, barricades and arrows, campfires, soil, moving the spawn point and the portal, saving), materials (drops, carrying them home, losing them when you die), raids (the totem, where raiders come in, each wave and its reward, breaking walls and gates or walking round them, the campfire and portal during a raid, saving what broke, dying in one), heat (Bad Omen, raids called this run adding up, more waves, raiders and pay, the Cow in the extra waves breaking through a gate), the newer cards (Scavenger, Prospector, Lumberjack, Antidote, Quick Feet, Deep Breath, Thick Skull, Bully, Lucky Coin, Executioner, Dash and Bear Trap), farming (planting and digging up, growing a stage a floor, saplings into trees, harvesting, the crafting table and cooking, eating and the wait, taking food down and losing it when you die there, the farmer, his gift, buying and selling, saving), then applies every card and fires every skill on a depth-3 floor |
+| `tools/feature_test.gd` | Checks the base (layout, chopping trees, building, saving, the portal), the coin, shop, Night Vision, Break Wall, enemy cap, elite and boss rules (each of the Cow's attacks), double melee damage, natural healing, arrows against the Cow, big floors (size, rooms, enemies, the camera and minimap), the wishing well with each of its wishes, the light hook up to your base and back, changing keys, Options (its keys and the base reset), save codes (making and reading one, changed or cut-off codes, loading one, the Save code box), the title menu (and Continue), the campfire (counting and saving stats, Stories, burning cards), that burning any card undoes it, buying land (prices, where you can buy, the map and minimap, the land's enemies following you and going back to their land, saving and killing them, building on it, its rocks and ore), building (every kind and material, what it costs and gives back, gates, spikes, barricades and arrows, campfires, soil, moving the spawn point and the portal, saving), materials (drops, carrying them home, losing them when you die), raids (the totem, where raiders come in, each wave and its reward, breaking walls and gates or walking round them, the campfire and portal during a raid, saving what broke, dying in one), heat (Bad Omen, raids called this run adding up, more waves, raiders and pay, the Cow in the extra waves breaking through a gate), the newer cards (Scavenger, Prospector, Lumberjack, Antidote, Quick Feet, Deep Breath, Thick Skull, Bully, Lucky Coin, Executioner, Dash and Bear Trap), farming (planting and digging up, growing a stage a floor, saplings into trees, harvesting, the crafting table and cooking, eating and the wait, taking food down and losing it when you die there, the farmer, his gift, buying and selling, saving), saving your run (the floor and what you've seen of it, the enemies, the Cow halfway through an attack, the shop and the well, a big floor, your base, a raid, when it's saved, dying, broken save files), then applies every card and fires every skill on a depth-3 floor |
 
 **Changing the base:** edit `LAYOUT` in `scripts/base.gd`. The key is at the top of the file. `LAYOUT` is the middle of the land, and the land around it is made at random when it's bought (`make_plot()`). Only what players change is saved (what they built or took down, the trees, rocks and ore they cleared, the water they filled in, where they moved the spawn point and the portal, their wood and materials, what they planted, their seeds, crops and food, and the land they bought with the enemies still on it), so edits to `LAYOUT` reach everyone's base. To start your own base over, use **Reset base progress** in Options.
 **Building:** what you can build is `KINDS` in `scripts/builds.gd`, in the order the build bar shows them, and tiered kinds come in each material in `TIERS`. What building one does is in `_build()` and `_place()` in `scripts/main.gd`, what enemies can't walk through and what arrows can't fly past in `_blocks_enemies()` and `_see_through()`, and how it's drawn until its art exists in `_draw_built()`. What enemies drop is `roll_drop()` in `scripts/builds.gd`.
-**Raids:** the numbers are at the top of `scripts/raids.gd`, and how much it takes to break things is `HP` in `scripts/builds.gd`. The raid itself is in the Raids part of `scripts/main.gd`: `_use_totem()` and `_start_raid()` start it, `_spawn_wave()` brings in a wave, `_raider_act()` is a raider's turn (raiders find their way with their own pathfinding, `_raid_astar`, where a wall costs extra steps for the HP it has left, `_raid_cost()`), `_hit_wall()` breaks things, and `_wave_beaten()`, `_raid_tick()` and `_end_raid()` run the waves. A raid's heat is set when it starts (`raid_heat`, from `_next_heat()`: the Bad Omen wishes and `raids_called`), and `_heat_up()` makes raiders tougher. Raiders and the raid aren't saved, only what they broke.
+**Raids:** the numbers are at the top of `scripts/raids.gd`, and how much it takes to break things is `HP` in `scripts/builds.gd`. The raid itself is in the Raids part of `scripts/main.gd`: `_use_totem()` and `_start_raid()` start it, `_spawn_wave()` brings in a wave, `_raider_act()` is a raider's turn (raiders find their way with their own pathfinding, `_raid_astar`, where a wall costs extra steps for the HP it has left, `_raid_cost()`), `_hit_wall()` breaks things, and `_wave_beaten()`, `_raid_tick()` and `_end_raid()` run the waves. A raid's heat is set when it starts (`raid_heat`, from `_next_heat()`: the Bad Omen wishes and `raids_called`), and `_heat_up()` makes raiders tougher. A raid that's on is saved with your run, and `_resume_raid()` brings it back.
 **Farming:** the numbers are at the top of `scripts/farm.gd`. Planting, harvesting and eating are in the Farming part of `scripts/main.gd` (`_plant()`, `_dig_up()`, `_harvest()`, `_eat()`), and so is the farmer (`_farmer_spot()` picks where he stands). What you planted grows in `grow()` in `scripts/base.gd` every time you go down a floor, and `_build_base()` in `main.gd` turns a grown sapling into a tree and brings the farmer. To add a crop, add its seed to `SEEDS` and the crop to `CROPS`, and a food made from it to `FOODS` (with its card frame in `FRAMES` in `scripts/crafting_ui.gd`). Until its art exists, draw it ripe in `_draw_ripe()` in `main.gd`.
 **Keys:** the actions you can change, with their default keys, are `ACTIONS` in `scripts/keybinds.gd`. Each player's keys are saved in `dungeons_to_the_bottom_keys.json` in Godot's user data folder (in Godot: **Project → Open User Data Folder**). To add an action, add it to `ACTIONS` and handle it in `_unhandled_input()` in `scripts/main.gd`.
 **Adding an enemy:** add a line to `KINDS` in `scripts/enemy.gd`. The optional keys are `actions`, `range`, `slow` and `poison`.
@@ -580,6 +605,7 @@ Written in GDScript. The UI is built in code, so there are only two scenes.
 **Light hook:** `HOOK_CHANCE` and `HOOK_FIRST_DEPTH` at the top of `scripts/main.gd` set how often a light hook appears and from which depth (a cleared boss floor always gets one). `_hook_up()` takes you up to the base, and `return_depth` is the depth the portal takes you back down to.
 **Adding a boss:** make a script that extends `scripts/enemy.gd`, like `scripts/cow.gd`, with a `boss_turn(game)` function. `main.gd` calls it instead of the normal enemy turn. Tiles you put in its `danger` list are marked on the map (`danger_color`). Spawn it in `_spawn_boss()` in `main.gd`. To have it join raids too, add it to `BOSSES` in `scripts/raids.gd`. It needs a `setup_boss(depth)` function, and when it's a `raider`, its `boss_turn()` should walk with `game._raid_step(self)`, so it comes for you through your walls (see `scripts/cow.gd`).
 **Adding a card:** add an entry to `POOL` in `scripts/cards.gd`. Passives go in `apply()`, and what undoes them (for burning) in `remove()`. A passive can also just be counted where it matters, with `player.stacks("its_id")`: then burning it needs nothing in `remove()`. Skills go in `_use_skill()` in `main.gd`, and weapons use keys like `atk`, `crit`, `reach`, `ranged`.
+**Saving:** your run is saved in `dungeons_to_the_bottom_run.json` in Godot's user data folder. `_save_run()` and `_resume()`, in the Saving part of `scripts/main.gd`, save it and put it back. What's saved of the game is listed in `RUN_VARS`, `GROUND_VARS`, `FLOOR_VARS` and `RAID_VARS` there, so **a new variable that should last through a save needs adding to one of them**. The player and the enemies save every variable their scripts have, so a new one there is saved without a change. If a change means older saves can't be read any more, raise `VERSION` in `scripts/run_save.gd`, and older runs are dropped instead. A save code (`scripts/save_code.gd`) is the four save files packed, compressed and signed with `SECRET`, so changing `SECRET` stops older codes from loading. `SECRET` is in this public repo, so the signature stops casual edits, not someone who reads the code.
 **Stats:** each player's stats are saved in `dungeons_to_the_bottom_stats.json` in Godot's user data folder. To add one, add it to `START` in `scripts/stats.gd`, count it in `scripts/main.gd`, and show it in `_fill_stories()` in `scripts/campfire_ui.gd`.
 
 Run the tests from the project folder:

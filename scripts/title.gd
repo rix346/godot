@@ -1,11 +1,13 @@
 extends Control
 ## Title screen: game name plus Play / Options / Credits / Exit on the scroll
 ## from art/menu_panel.png (see scroll.gd). Built in code like the rest of the
-## UI. Options is options_ui.gd. Edit CREDITS to change the credits.
+## UI. Options is options_ui.gd. Edit CREDITS to change the credits. Play
+## reads Continue while there's a saved run to carry on (see run_save.gd).
 
 const Scroll := preload("res://scripts/scroll.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
 const OptionsUI := preload("res://scripts/options_ui.gd")
+const RunSave := preload("res://scripts/run_save.gd")
 
 const GAME_SCENE := "res://scenes/main.tscn"
 const TITLE := "Dungeons: To The Bottom"
@@ -13,6 +15,7 @@ const CREDITS := "Programmer & Game\nRihards Strazds\n\nArt & Game\nSvjatoslavs 
 
 var _menu: Control  # the game's name and the scroll, hidden while Options is open
 var _buttons: VBoxContainer
+var _play_button: Button
 var _credits: VBoxContainer
 var _options_button: Button
 var _credits_button: Button
@@ -33,7 +36,9 @@ func _ready() -> void:
 	var panel := Rect2(300, 250, 360, 360)
 	_menu.add_child(Scroll.make(panel))
 	_buttons = _column(Scroll.inside(panel))
-	_buttons.add_child(_button("Play", _on_play))
+	_play_button = _button("Play", _on_play)
+	_buttons.add_child(_play_button)
+	_name_play()
 	_options_button = _button("Options", _on_options)
 	_buttons.add_child(_options_button)
 	_credits_button = _button("Credits", _on_credits)
@@ -81,6 +86,11 @@ func _button(text: String, on_press: Callable) -> Button:
 	return Scroll.button(text, 30, on_press)
 
 
+## Play, or Continue when there's a saved run.
+func _name_play() -> void:
+	_play_button.text = "Continue" if RunSave.exists() else "Play"
+
+
 func _on_play() -> void:
 	get_tree().change_scene_to_file(GAME_SCENE)
 
@@ -91,6 +101,7 @@ func _on_options() -> void:
 
 
 func _on_options_closed() -> void:
+	_name_play()  # a save code you loaded can have a run in it, or none
 	_menu.show()
 	_options_button.grab_focus()
 

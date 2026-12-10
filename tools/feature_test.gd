@@ -13,8 +13,9 @@ extends SceneTree
 # (its trees, rocks, ore, water and enemies), building (every kind and
 # material on the build bar, and the materials enemies drop and you carry
 # home), raids (the totem, the waves, raiders breaking walls, rewards) and
-# the newer commons and rares (Scavenger to Bear Trap), and prints FAIL for
-# anything that's broken.
+# the newer commons and rares (Scavenger to Bear Trap), farming, and saving
+# your run (carrying on from it on a floor, in your base and in a raid), and
+# prints FAIL for anything that's broken.
 const Base := preload("res://scripts/base.gd")
 const Builds := preload("res://scripts/builds.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
@@ -29,6 +30,8 @@ const ShopUI := preload("res://scripts/shop_ui.gd")
 const Wishes := preload("res://scripts/wishes.gd")
 const Raids := preload("res://scripts/raids.gd")
 const Farm := preload("res://scripts/farm.gd")
+const RunSave := preload("res://scripts/run_save.gd")
+const SaveCode := preload("res://scripts/save_code.gd")
 const ARROW_KEYS := {Vector2i.UP: KEY_UP, Vector2i.DOWN: KEY_DOWN, Vector2i.LEFT: KEY_LEFT, Vector2i.RIGHT: KEY_RIGHT}
 
 var failures := 0
@@ -92,6 +95,8 @@ func _initialize():
 	DirAccess.remove_absolute(Keybinds.save_path)
 	Stats.save_path = "user://feature_test_stats.json"  # or your real stats
 	DirAccess.remove_absolute(Stats.save_path)
+	RunSave.save_path = "user://feature_test_run.json"  # or your real run, which the game would carry on from
+	DirAccess.remove_absolute(RunSave.save_path)
 	root.add_child(main)
 	await process_frame
 	check_base_rules(main)
@@ -103,6 +108,7 @@ func _initialize():
 	await check_hook_rules(main)
 	check_keybind_rules(main)
 	check_options_rules()
+	check_save_code_rules()
 	await check_title_rules()
 	check_card_removal()
 	check_campfire_rules(main)
@@ -112,6 +118,7 @@ func _initialize():
 	check_raid_heat(main)
 	check_more_cards(main)
 	check_farming(main)
+	check_run_save(main)
 
 	main.depth = 3
 	main._new_floor()
@@ -158,7 +165,7 @@ func _initialize():
 	print("all rule checks passed" if failures == 0 else "%d rule checks FAILED" % failures)
 	var base_path: String = main.base_save_path
 	main.free()  # it saves the stats as it goes, so the files are removed after
-	for path in [base_path, Keybinds.save_path, Stats.save_path]:  # the base too, in case the random turns took a light hook home and chopped a tree
+	for path in [base_path, Keybinds.save_path, Stats.save_path, RunSave.save_path]:  # the base too, in case the random turns took a light hook home and chopped a tree
 		DirAccess.remove_absolute(path)
 	quit()
 
@@ -1269,15 +1276,135 @@ func check_options_rules() -> void:
 	DirAccess.remove_absolute(path)
 
 
-## The title screen: Options sits between Play and Credits, and Back
-## returns to the menu.
+## Save codes: one line with your base, run, stats and keys in it, that loads
+## them all back. A code that was changed or cut off doesn't load. Then the
+## Save code box in Options: your code to copy, pasting one in, and asking
+## before it's loaded.
+func check_save_code_rules() -> void:
+	var base_path := "user://feature_test_base.json"
+	var run_text := FileAccess.get_file_as_string(RunSave.save_path) if FileAccess.file_exists(RunSave.save_path) else ""
+	var f := FileAccess.open(base_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({version = 4, wood = 12, materials = {stone = 3, steel = 0, obsidian = 1}}))
+	f.close()
+	var stats: Dictionary = Stats.START.duplicate(true)
+	stats.runs = 3
+	stats.kills = 41
+	Stats.save(stats)
+	Keybinds.bind("wait", 0, KEY_Q)
+	RunSave.save({main = {depth = 7, turn = 90}, player = {level = 9}, ground = {}, floor = {}})
+	var files := {}
+	for part in SaveCode.PARTS:
+		files[part] = FileAccess.get_file_as_string(SaveCode.paths(base_path)[part])
+	var code := SaveCode.make(base_path)
+	check(code.begins_with(SaveCode.PREFIX) and not code.contains("wood") and not code.contains(" "), "a save code is one line that doesn't show what's in it (%s...)" % code.left(30))
+	var got := SaveCode.read(code)
+	check(got.get("files") == files, "it has your base, run, stats and keys in it")
+	check(SaveCode.describe(got.files) == "A run on depth 7 at level 9.", "and says what run it holds (%s)" % SaveCode.describe(got.files))
+	var spaced := code.left(20) + " \n " + code.substr(20, 30) + "\n" + code.substr(50)
+	check(SaveCode.read(spaced).get("files") == files, "spaces and line breaks in a pasted code don't matter")
+
+	# Changed or cut off, it doesn't load.
+	var i := code.length() / 2
+	var changed := code.left(i) + ("A" if code[i] != "A" else "B") + code.substr(i + 1)
+	check(SaveCode.read(changed).get("error") == SaveCode.BROKEN, "a code with one letter changed doesn't load")
+	check(SaveCode.read(code.left(code.length() - 6)).get("error") == SaveCode.BROKEN, "a code that's cut off doesn't load")
+	check(SaveCode.read(code + "AAAA").get("error") == SaveCode.BROKEN, "nor one with more on the end")
+	check(SaveCode.read("hello there").get("error") == "That isn't a save code from this game.", "something else entirely isn't a save code")
+	check(SaveCode.read(SaveCode.PREFIX + "!!!").get("error") == SaveCode.BROKEN, "odd letters in it are a broken code")
+	check(SaveCode.read("  \n").get("error") == "Paste a save code in the box first.", "an empty box asks for a code")
+	var forged := {}
+	for part in SaveCode.PARTS:
+		forged[part] = files[part]
+	forged.base = JSON.stringify({version = 4, wood = 99999})
+	var packed := var_to_bytes(forged).compress(FileAccess.COMPRESSION_DEFLATE)
+	check(SaveCode.read(SaveCode.PREFIX + Marshalls.raw_to_base64(PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8]) + packed)).get("error") == SaveCode.BROKEN, "a code made without the game's secret doesn't load")
+
+	# Loading one puts it all back.
+	Base.reset_save(base_path)
+	Stats.save(Stats.START.duplicate(true))
+	Keybinds.reset()
+	RunSave.clear()
+	check(SaveCode.apply(got.files, base_path), "a code loads")
+	check(Base.load_changes(base_path).wood == 12 and Base.load_changes(base_path).materials.obsidian == 1, "your base is back")
+	check(Stats.load_saved().runs == 3 and Stats.load_saved().kills == 41, "your stats are back")
+	check(Keybinds.keys("wait")[0] == KEY_Q, "your keys are back")
+	check(RunSave.load_saved().get("main", {}).get("depth") == 7, "and so is your run")
+	var empty := {}
+	for part in SaveCode.PARTS:
+		empty[part] = ""
+	check(SaveCode.apply(empty, base_path) and not RunSave.exists() and Base.load_changes(base_path).wood == 0 and Keybinds.is_default() and Stats.load_saved().runs == 0, "a code from a new game starts everything over")
+	check(SaveCode.describe(empty) == "No run in progress.", "and has no run in it")
+
+	# The Save code box in Options.
+	SaveCode.apply(got.files, base_path)
+	var options = OptionsUI.new()
+	options.base_save_path = base_path
+	root.add_child(options)
+	options.open()
+	check(options._code_button.text == "Save code" and options._code_button.get_parent() == options._reset_button.get_parent(), "Options has a Save code button next to Reset base progress")
+	options._code_button.pressed.emit()
+	check(options._codes.visible and options._code_mode == "show" and options._code_box.code() == SaveCode.make(base_path), "it shows your code")
+	check(not options._code_box._edit.editable and options._code_box._edit.has_selection(), "picked out, ready to copy, and it can't be changed")
+	options._copy_code()
+	check(options._code_status.text == "Copied!", "Copy copies it (%s)" % options._code_status.text)
+	options._show_codes("load")
+	check(options._code_mode == "load" and options._code_box.code() == "" and options._code_box._edit.editable, "Load a code empties the box to paste one in")
+	options._code_box._edit.text = "not a code"
+	options._check_code()
+	check(options._code_mode == "load" and options._code_status.text == "That isn't a save code from this game.", "a bad code says what's wrong and isn't loaded (%s)" % options._code_status.text)
+	options._code_box._edit.text = changed
+	options._check_code()
+	check(options._code_mode == "load" and options._code_status.text == SaveCode.BROKEN, "nor is a broken one")
+	options._code_box._edit.text = spaced
+	options._check_code()
+	check(options._code_mode == "confirm" and options._code_text.text.begins_with("A run on depth 7 at level 9.") and not options._code_box.visible, "a good one asks first, and says what's in it (%s)" % options._code_text.text)
+	var esc := InputEventKey.new()
+	esc.pressed = true
+	esc.keycode = KEY_ESCAPE
+	options._unhandled_input(esc)
+	check(options._code_mode == "load" and options._code_box.code() == spaced, "Esc goes back, with the code still in the box")
+	options._check_code()
+	Base.reset_save(base_path)
+	Keybinds.reset()
+	options._load_code()
+	check(Base.load_changes(base_path).wood == 12 and Keybinds.keys("wait")[0] == KEY_Q, "Yes loads it")
+	check(options._code_mode == "show" and options._code_status.text == "Loaded! Go back and press Continue to carry on." and options._slots[4][0].text == "Q", "and Options says so, with the code's keys (%s)" % options._code_status.text)
+	options._loading = empty
+	options._load_code()
+	check(not RunSave.exists() and options._code_status.text == "Loaded! It has no run in it, so Play starts a new one.", "a code with no run in it says Play starts a new one")
+	options._unhandled_input(esc)
+	check(not options._codes.visible and options.visible, "Esc closes the box, and Options stays open")
+	options.free()
+	Keybinds.reset()
+	for path in [base_path, Stats.save_path]:
+		DirAccess.remove_absolute(path)
+	RunSave.clear()
+	if run_text != "":
+		f = FileAccess.open(RunSave.save_path, FileAccess.WRITE)
+		f.store_string(run_text)
+		f.close()
+
+
+## The title screen: Options sits between Play and Credits, Back returns to
+## the menu, and Play reads Continue while there's a saved run.
 func check_title_rules() -> void:
+	var run_text := FileAccess.get_file_as_string(RunSave.save_path) if FileAccess.file_exists(RunSave.save_path) else ""
+	RunSave.clear()
 	var title = load("res://scenes/title.tscn").instantiate()
 	root.add_child(title)
 	title._options.base_save_path = "user://feature_test_base.json"
 	await process_frame
 	var names: Array = title._buttons.get_children().map(func(b): return b.text)
 	check(names == ["Play", "Options", "Credits", "Exit"], "the title menu reads Play, Options, Credits, Exit (%s)" % [names])
+	RunSave.save({main = {depth = 2}, player = {level = 3}, ground = {}, floor = {}})
+	title._on_options()
+	title._options._close()
+	check(title._play_button.text == "Continue", "with a saved run, Play reads Continue (%s)" % title._play_button.text)
+	var again = load("res://scenes/title.tscn").instantiate()
+	root.add_child(again)
+	check(again._play_button.text == "Continue", "and it does when the title screen opens")
+	again.free()
+	RunSave.clear()
 	title._on_options()
 	check(title._options.visible and not title._menu.visible, "Options opens from the title screen")
 	title._options._close()
@@ -1286,6 +1413,269 @@ func check_title_rules() -> void:
 	title._on_back()
 	check(title._credits_button.has_focus(), "Back from the credits lands on Credits")
 	title.free()
+	if run_text != "":
+		var f := FileAccess.open(RunSave.save_path, FileAccess.WRITE)
+		f.store_string(run_text)
+		f.close()
+
+
+## A game that loads the saved run, like pressing Play: it carries on from it.
+func load_game(main):
+	var game = load("res://scenes/main.tscn").instantiate()
+	game.base_save_path = main.base_save_path
+	game.farmer_chance = 0.0
+	root.add_child(game)
+	return game
+
+
+## Every enemy on the floor, the way a saved run keeps it, in the same order
+## for two games with the same enemies.
+func enemy_list(main) -> Array:
+	var list: Array = main.enemies.map(main._enemy_save)
+	list.sort_custom(func(a, b): return a.vars.grid_pos < b.vars.grid_pos)
+	return list
+
+
+## The bar at the bottom without the log.
+func hud_top(main) -> String:
+	main._refresh_hud()
+	return "\n".join(main._hud.text.split("\n").slice(0, 3))
+
+
+## Saving your run: Play carries on from it just as it was, on a dungeon
+## floor (with its enemies, a boss winding up, coins, materials, a trap, the
+## shop and the well), on a big floor, in your base and in a raid. Leaving,
+## the stairs, a light hook and every 10 turns save it, dying clears it, and
+## a broken save is skipped.
+func check_run_save(main) -> void:
+	var player = main.player
+	main.big_floor_chance = 0.0
+	main.state = main.State.PLAYER_TURN
+	main.depth = 4
+	main.return_depth = 0
+	main._new_floor()
+	clear_enemies(main)
+	var you: Vector2i = player.grid_pos
+	var spots: Array = main.floor_cells.keys().filter(func(c): return main._dist(c, you) >= 3 and main._dist(c, you) <= 6)
+	spots.sort()
+	check(spots.size() >= 6, "room for the test (%d spots)" % spots.size())
+	if spots.size() < 6:
+		return
+	var goblin = add_goblin(main, spots[0])
+	goblin.hp = 3
+	var orc := Enemy.new()
+	orc.setup(Enemy.kind_named("Orc"), 4)
+	orc.make_elite()
+	orc.held = 2
+	main._add_enemy(orc, spots[2])
+	var cow := Cow.new()
+	cow.setup_boss(4)
+	main._add_enemy(cow, spots[4])
+	cow.plan_line(main)
+	cow.plan_turns = 3  # not this turn
+	main.coins[spots[1]] = 4
+	main.loot[spots[3]] = {stone = 2, obsidian = 1}
+	main.traps[spots[5]] = true
+	var shop_spots: Array = main.floor_cells.keys().filter(func(c): return main._good_shop_spot(c) and main._enemy_at(c) == null and not main.traps.has(c))
+	shop_spots.sort()
+	if shop_spots.size() >= 2:
+		main.shop = shop_spots[0]
+		main.shop_stock = main._roll_shop_stock()
+		main.shop_stock[0].sold = true
+		main.astar.set_point_solid(main.shop, true)
+		main.well = shop_spots.back()
+		main.well_used = true
+		main.astar.set_point_solid(main.well, true)
+	player.level = 6
+	player.xp = 7
+	player.xp_to_next = 1000
+	player.pending_levels = 0
+	player.coins = 23
+	player.max_hp = 31
+	player.hp = 11
+	player.poison_turns = 2
+	player.revives = 0
+	Cards.apply(player, card("sword"))
+	Cards.apply(player, card("sharpened_blade"))
+	Cards.apply(player, card("fireball"))
+	player.skills[0].ready_in = 2
+	main.wishes = {challenge = 1}
+	main.carried = {stone = 2}
+	main.food = Farm.none(Farm.FOODS)
+	main.food.bread = 2
+	main.eat_wait = 3
+	main.turn = 57
+	main.run_kills = 9
+	main._update_fov()
+	var far: Array = main.floor_cells.keys().filter(func(c): return main._dist(c, you) > 2 * main.SIGHT)
+	if not far.is_empty():
+		main.seen_cells[far[0]] = true  # somewhere you saw earlier, out of sight now
+	main._log("Testing the save.")
+	main._save_run()
+	check(not RunSave.load_saved().is_empty(), "the run is saved")
+
+	# Play carries on from it.
+	var game = load_game(main)
+	check(game.depth == 4 and game.turn == 57 and game.state == game.State.PLAYER_TURN, "Play carries on at the same depth and turn (%d, %d)" % [game.depth, game.turn])
+	check(RunSave.unit_vars(game.player) == RunSave.unit_vars(player), "you're just as you were: HP, level, XP, coins, cards, weapon, skills, poison, where you stand")
+	check(game.player.position == player.position, "and you're drawn there")
+	check(game.floor_cells == main.floor_cells and game.map_rect() == main.map_rect() and game.rooms == main.rooms, "the floor's tiles are the same")
+	check(game.seen_cells == main.seen_cells and not game.seen_cells.is_empty(), "and so are the places you've seen")
+	check(enemy_list(game) == enemy_list(main), "the enemies are the same: where they are, how hurt, elite, stuck in the trap")
+	var boss = game._boss()
+	check(boss != null and boss.plan == Cow.Plan.LINE and boss.plan_turns == 3 and boss.danger == cow.danger and not boss.danger.is_empty(), "the Cow is still winding up its line blast, on the same tiles")
+	check(game.coins == main.coins and game.loot == main.loot and game.traps == main.traps, "coins, materials and the bear trap are still on the ground")
+	check(game.shop == main.shop and game.shop_stock == main.shop_stock and game.well == main.well and game.well_used, "the shopkeeper with the same cards (one sold), and the used well")
+	check(main.shop == main.NOWHERE or (game.astar.is_point_solid(game.shop) and game.astar.is_point_solid(game.well)), "enemies still walk round the shopkeeper and the well")
+	check(game.wishes == main.wishes and game.carried == main.carried and game.food == main.food and game.eat_wait == 3 and game.run_kills == 9, "your wishes, the materials and food you carry, the wait to eat and your kills")
+	check(hud_top(game) == hud_top(main), "the bar reads the same (%s)" % hud_top(game))
+	check(game.log_lines.has("Testing the save.") and game.log_lines.back().begins_with("Welcome back!"), "the log says welcome back (%s)" % [game.log_lines])
+
+	# It plays on the same: enemies walk the same way, the Cow's attack gets closer.
+	press(main, KEY_SPACE)
+	press(game, KEY_SPACE)
+	check(enemy_list(game) == enemy_list(main) and game.player.hp == player.hp and game.turn == main.turn, "a turn later both games are still the same")
+
+	# Leaving saves it.
+	game.free()
+	main._camera.make_current()
+	var saved := RunSave.load_saved()
+	check(not saved.is_empty() and saved.main.turn == 58, "going back to the menu saves the run (turn %s)" % saved.get("main", {}).get("turn"))
+	var again = load_game(main)
+	check(again.log_lines.filter(func(line): return line.begins_with("Welcome back!")).size() == 1 and again.log_lines.count(Keybinds.hint()) == 1, "coming back a second time doesn't say it all twice (%s)" % [again.log_lines])
+	again.free()
+	main._camera.make_current()
+
+	# Every 10 turns, without leaving.
+	main.turn = 69
+	RunSave.clear()
+	check(RunSave.load_saved().is_empty() and not RunSave.exists(), "a cleared save has no run")
+	press(main, KEY_SPACE)
+	check(RunSave.load_saved().get("main", {}).get("turn") == 70, "the run is saved on turn 70")
+	press(main, KEY_SPACE)
+	check(RunSave.load_saved().get("main", {}).get("turn") == 70, "but not on every turn")
+	check(not main._idle_save.is_stopped() and main._idle_save.wait_time == RunSave.IDLE_SAVE, "it waits for you to stop moving")
+	main._idle_save.timeout.emit()
+	check(RunSave.load_saved().get("main", {}).get("turn") == 71 and main._idle_save.is_stopped(), "then saves, so closing the game (or the browser tab) loses nothing")
+
+	# A big floor.
+	main.big_floor_chance = 1.0
+	main.depth = 3
+	main._new_floor()
+	main.big_floor_chance = 0.0
+	main._save_run()
+	game = load_game(main)
+	check(game.is_big_floor() and game.floor_cells == main.floor_cells and enemy_list(game) == enemy_list(main) and game._minimap.visible, "a big floor comes back too, with its minimap")
+	game.free()
+	main._camera.make_current()
+
+	# The stairs save it, once that step's turn is over (the enemies there have moved).
+	clear_enemies(main)
+	main.big_floor_chance = 0.0
+	RunSave.clear()
+	main._descend()
+	check(not RunSave.exists(), "not halfway through the step down")
+	main._end_player_turn()
+	saved = RunSave.load_saved()
+	check(saved.get("main", {}).get("depth") == 4 and saved.main.turn == main.turn, "taking the stairs saves the run on the new floor")
+
+	# A light hook saves it, and in your base you carry on where you stood.
+	RunSave.clear()
+	main._hook_up()
+	main._end_player_turn()
+	saved = RunSave.load_saved()
+	check(saved.get("main", {}).get("depth") == 0 and saved.main.return_depth == 5 and not saved.has("floor"), "a light hook saves the run in your base, without a floor")
+	var stand := Vector2i(-1, -1)
+	for c in main.floor_cells.keys():
+		if main._can_land(c) and c != main.spawn_point and main._dist(c, main.spawn_point) <= 3:
+			stand = c
+			break
+	if stand.x >= 0:
+		player.place(stand)
+	player.pending_levels = 1
+	main._save_run()
+	game = load_game(main)
+	check(game.in_base() and game.return_depth == 5 and game.player.grid_pos == player.grid_pos, "in your base you're back where you stood, and the portal still goes to depth 5")
+	check(game.state == game.State.LEVEL_UP and game._level_ui.visible, "a level-up you hadn't picked a card for is waiting")
+	check(hud_top(game).contains("Portal to depth 5"), "the bar says where the portal goes")
+	game.free()
+	main._camera.make_current()
+	player.pending_levels = 0
+
+	# A raid carries on: the same wave, its raiders, the damage to your walls.
+	main._start_raid()
+	clear_enemies(main)
+	var ring: Array = main._raid_ring.keys()
+	ring.sort()
+	var raider = add_raider(main, ring[0])
+	raider.hp = 2
+	add_raider(main, ring[ring.size() / 2])
+	var wall := Vector2i(-1, -1)
+	for y in main.H:
+		for x in main.W:
+			if wall.x < 0 and main._breakable(Vector2i(x, y)):
+				wall = Vector2i(x, y)
+	main.wall_damage[wall] = 3
+	main._save_run()
+	game = load_game(main)
+	check(game.raid_wave == main.raid_wave and game.raid_heat == main.raid_heat and game.wall_damage == main.wall_damage, "a raid carries on: the same wave and heat, and the damage to your wall")
+	check(enemy_list(game) == enemy_list(main) and game.enemies.all(func(e): return e.raider), "its raiders are back where they were, as hurt")
+	check(hud_top(game).contains("Raid: wave 1/"), "the bar shows the raid (%s)" % hud_top(game))
+	game.free()
+	main._camera.make_current()
+	kill_raiders(main)
+	main._end_raid()
+	clear_enemies(main)
+
+	# Dying clears it, and a dead run isn't saved again.
+	main.depth = 2
+	main._new_floor()
+	main._save_run()
+	check(RunSave.exists(), "the run is saved before you die")
+	player.revives = 0
+	player.take_damage(player.hp)
+	check(main.state == main.State.DEAD and not RunSave.exists(), "dying clears the saved run")
+	main._save_run()
+	check(not RunSave.exists(), "and leaving after it doesn't save it again")
+	game = load_game(main)
+	check(game.in_base() and game.player.level == 1 and game.turn == 1, "so Play starts a new run in your base")
+	game.free()
+	main._camera.make_current()
+
+	# A broken save is skipped, and a floor that doesn't add up is a new one.
+	var f := FileAccess.open(RunSave.save_path, FileAccess.WRITE)
+	f.store_string("{not json")
+	f.close()
+	check(RunSave.load_saved().is_empty(), "a broken save has no run")
+	main.state = main.State.PLAYER_TURN
+	player.hp = 20
+	player.level = 4
+	main.depth = 3
+	main._new_floor()
+	var run: Dictionary = main._run_save()
+	run.version = RunSave.VERSION + 1
+	check(RunSave.read(JSON.stringify(JSON.from_native(run))).is_empty(), "a save from another version doesn't load")
+	run = main._run_save()
+	run.floor.tiles = ["..#"]
+	RunSave.save(run)
+	game = load_game(main)
+	check(game.depth == 3 and game.player.level == 4 and not game.floor_cells.is_empty() and not game.enemies.is_empty(), "a floor that doesn't add up: you carry on at the same depth on a new floor")
+	game.free()
+	main._camera.make_current()
+	run = main._run_save()
+	run.main.depth = "deep"
+	RunSave.save(run)
+	check(RunSave.load_saved().is_empty(), "an odd depth means no run")
+	run = main._run_save()
+	run.player.hp = "lots"
+	run.player.level = 9
+	RunSave.save(run)
+	game = load_game(main)
+	check(game.player.hp == 20 and game.player.level == 9, "an odd value is skipped, the rest loads (%d HP)" % game.player.hp)
+	game.free()
+	main._camera.make_current()
+	RunSave.clear()
+	player.level = 1
 
 
 ## What a player's cards add up to, to compare before and after burning one.

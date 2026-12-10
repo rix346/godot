@@ -8,6 +8,8 @@ extends Node2D
 ## with the build bar (see builds.gd), and a totem you build calls a raid on
 ## it (see raids.gd). You farm there too: plant seeds, cook what you harvest
 ## at a crafting table, and eat it in the dungeon (see farm.gd).
+## Your run is saved as you play, so Play carries on where you left off
+## (see run_save.gd and the Saving your run part below).
 
 const Base := preload("res://scripts/base.gd")
 const Unit := preload("res://scripts/unit.gd")
@@ -29,6 +31,7 @@ const Raids := preload("res://scripts/raids.gd")
 const Farm := preload("res://scripts/farm.gd")
 const CraftingUI := preload("res://scripts/crafting_ui.gd")
 const FarmerUI := preload("res://scripts/farmer_ui.gd")
+const RunSave := preload("res://scripts/run_save.gd")
 
 const W := 30  # the screen is W x H tiles, and so are most floors
 const H := 18
@@ -78,6 +81,17 @@ const LAND_COLORS := {
 }
 
 enum State { PLAYER_TURN, LEVEL_UP, DEAD, SHOP, PICKER, WELL, CAMPFIRE, CRAFTING, FARMER }
+## What a saved run keeps of the variables below (see _run_save()): the run's,
+const RUN_VARS := ["depth", "turn", "return_depth", "wishes", "carried", "eat_wait", "run_kills", "run_depth",
+	"floors_without_shop", "raid_heat", "raids_called", "_hurt_by", "_carry_hint", "_plant_hint", "log_lines"]
+## what's lying on the ground, in the dungeon and in your base,
+const GROUND_VARS := ["coins", "loot", "traps"]
+## the dungeon floor you're on (its tiles, the places you've seen and its
+## enemies are saved on their own),
+const FLOOR_VARS := ["map_w", "map_h", "map_origin", "rooms", "stairs", "shop", "shop_stock", "shop_free_reroll",
+	"well", "well_used", "hook"]
+## and a raid on your base that's on (its raiders are saved on their own).
+const RAID_VARS := ["raid_wave", "raid_strength", "raid_break", "_break_from", "wall_damage"]
 const _SEQ := [51, 59, 41, 49, 60, 53, 40, 50, 63, 54, 42, 97]
 
 var state := State.PLAYER_TURN
@@ -182,6 +196,8 @@ var _farmer_ui: FarmerUI
 var _farmer_tex: Texture2D
 var _plant_tex := {}  # "wheat_2" -> art/plant_wheat_2.png (or a lower stage's), null where there's none
 var _plant_hint := false  # said how what you plant grows
+var _save_due := false  # save the run when this turn ends: you just took the stairs or a light hook
+var _idle_save: Timer  # saves the run once you stop for a moment
 
 
 func _ready() -> void:
@@ -214,27 +230,76 @@ func _ready() -> void:
 	player = Player.new()
 	player.died.connect(_on_player_died)
 	add_child(player)
-	_new_floor()
-	_log(Keybinds.hint())
-	if in_base():
-		_log("This is your base. Walk into trees for wood. Pick something on the build bar at the bottom, then click the map to build it.")
-		_log("Walk into the campfire to sit by it, and into the portal to go down to depth 1.")
-		_tell_farmer()
+	_idle_save = Timer.new()
+	_idle_save.one_shot = true
+	_idle_save.wait_time = RunSave.IDLE_SAVE
+	_idle_save.timeout.connect(_save_run)
+	add_child(_idle_save)
+	var run := RunSave.load_saved()
+	if not run.is_empty():
+		_resume(run)
+	else:
+		_new_floor()
+		_log(Keybinds.hint())
+		if in_base():
+			_log("This is your base. Walk into trees for wood. Pick something on the build bar at the bottom, then click the map to build it.")
+			_log("Walk into the campfire to sit by it, and into the portal to go down to depth 1.")
+			_tell_farmer()
 	_refresh_hud()
 
 
-## Leaving the game (back to the title, a new run, or quitting) saves your stats.
-## In your base it also saves where the enemies on your land are, and how hurt.
+## Leaving the game (back to the title, a new run, or quitting) saves your
+## stats and your run. In your base it also saves where the enemies on your
+## land are, and how hurt.
 func _exit_tree() -> void:
 	if not stats.is_empty():
 		_save_stats()
 	if in_base() and not enemies.is_empty():
 		_save_base()
+	_save_run()
+
+
+## The game lost focus: you clicked away from it, maybe to close it. Your
+## run is saved, just in case.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and player != null:
+		_save_run()
 
 
 # --- Dungeon -----------------------------------------------------------------
 
+## The floor at `depth`: your base, a boss cave, or a dungeon floor made at
+## random.
 func _new_floor() -> void:
+	_clear_floor()
+	# From depth 2 some normal floors are big. The base never is, and boss
+	# caves only with the Boss Madness wish.
+	var big := depth >= BIG_FLOOR_FIRST_DEPTH and randf() < big_floor_chance
+	if is_boss_floor():
+		big = _wish("boss_madness") > 0
+	map_origin = Vector2i.ZERO
+	map_w = BIG_FLOOR_SIZE.x if big else W
+	map_h = BIG_FLOOR_SIZE.y if big else H
+	_floor_art()
+	if in_base():
+		_build_base()  # its map is all the land you own
+	elif is_boss_floor():
+		_carve_cave()
+		player.place(Vector2i(map_w / 2, map_h / 2))
+		for i in 1 + _wish("boss_madness"):
+			_spawn_boss()
+	else:
+		_carve_map()
+		player.place(rooms[0].get_center())
+		_spawn_enemies(mini(3 + depth * 2, MAX_ENEMIES) * (BIG_FLOOR_ENEMIES if big else 1))
+		for i in _madness_bosses():
+			_spawn_boss()
+	_show_floor()
+
+
+## Everything from the last floor gone: its enemies, coins, stairs, shop and
+## so on, before the next one is made (or loaded from a saved run).
+func _clear_floor() -> void:
 	for e in enemies:
 		e.queue_free()
 	enemies.clear()
@@ -261,36 +326,25 @@ func _new_floor() -> void:
 	base_props.clear()
 	planted.clear()
 	farmer = NOWHERE
-	# From depth 2 some normal floors are big. The base never is, and boss
-	# caves only with the Boss Madness wish.
-	var big := depth >= BIG_FLOOR_FIRST_DEPTH and randf() < big_floor_chance
-	if is_boss_floor():
-		big = _wish("boss_madness") > 0
-	map_origin = Vector2i.ZERO
-	map_w = BIG_FLOOR_SIZE.x if big else W
-	map_h = BIG_FLOOR_SIZE.y if big else H
+
+
+## The tiles for this depth: your base's, or the dungeon's (boss caves always
+## use the depth 1 tiles).
+func _floor_art() -> void:
 	if in_base():
 		_floor_tex = _load_art("base_floor")
 		_wall_tex = _load_art("base_wall")
 		_stairs_tex = _load_art("portal")
-		_build_base()  # its map is all the land you own
 	else:
-		# Boss caves always use the depth 1 tiles.
 		var art_depth := 1 if is_boss_floor() else depth
 		_floor_tex = _depth_art("floor", art_depth)
 		_wall_tex = _depth_art("wall", art_depth)
 		_stairs_tex = _depth_art("stairs", art_depth)
-		if is_boss_floor():
-			_carve_cave()
-			player.place(Vector2i(map_w / 2, map_h / 2))
-			for i in 1 + _wish("boss_madness"):
-				_spawn_boss()
-		else:
-			_carve_map()
-			player.place(rooms[0].get_center())
-			_spawn_enemies(mini(3 + depth * 2, MAX_ENEMIES) * (BIG_FLOOR_ENEMIES if big else 1))
-			for i in _madness_bosses():
-				_spawn_boss()
+
+
+## A new (or loaded) floor on the screen: the build bar in your base, the
+## camera and minimap fitted to it, and what you can see from where you are.
+func _show_floor() -> void:
 	_build_bar.visible = in_base()
 	_fit_view()
 	_aim_camera(true)
@@ -1358,6 +1412,7 @@ func _player_step(dir: Vector2i) -> bool:
 ## From the base, the portal leads to depth 1, or back to your run if a
 ## light hook brought you up. Your food goes with you, and the farmer goes
 ## home. Everything you planted grows a stage on every floor you reach.
+## Your run is saved on the new floor once this step's turn is over.
 func _descend() -> void:
 	var from_base := in_base()
 	if from_base:
@@ -1389,13 +1444,14 @@ func _descend() -> void:
 			_log("Boss floor! The %s is somewhere in this cave." % bosses[0].display_name)
 		elif bosses.size() > 1:
 			_log("Boss floor! %d bosses are somewhere in this big cave. The minimap is top right." % bosses.size())
-		return
-	if is_big_floor():
-		_log("Big floor! It's 4 screens in size, with twice the enemies. The minimap is top right.")
-	if bosses.size() == 1:
-		_log("Boss Madness: a %s is on this floor too!" % bosses[0].display_name)
-	elif bosses.size() > 1:
-		_log("Boss Madness: %d bosses are on this floor too!" % bosses.size())
+	else:
+		if is_big_floor():
+			_log("Big floor! It's 4 screens in size, with twice the enemies. The minimap is top right.")
+		if bosses.size() == 1:
+			_log("Boss Madness: a %s is on this floor too!" % bosses[0].display_name)
+		elif bosses.size() > 1:
+			_log("Boss Madness: %d bosses are on this floor too!" % bosses.size())
+	_save_due = true
 
 
 ## The share of your max HP the stairs heal: DESCEND_HEAL, plus Deep Breath.
@@ -1498,6 +1554,10 @@ func _end_player_turn() -> void:
 	turn += 1
 	_check_level_up()
 	_refresh_hud()
+	if _save_due or turn % RunSave.AUTOSAVE_EVERY == 0:
+		_save_run()
+	else:
+		_idle_save.start()  # starts over every turn, so it goes off once you stop
 
 
 func _run_enemies() -> void:
@@ -1859,7 +1919,8 @@ func _maybe_spawn_hook() -> void:
 ## Stepping on the light hook pulls you up to your base in the middle of a
 ## run. You keep everything (HP, level, cards, coins, wishes and food), the
 ## materials you carry are yours to build with now, and the portal takes you
-## back down to the next depth.
+## back down to the next depth. Your run is saved in your base once this
+## step's turn is over.
 func _hook_up() -> void:
 	return_depth = depth + 1
 	depth = 0
@@ -1880,6 +1941,7 @@ func _hook_up() -> void:
 	_log("Walk into the campfire to burn cards for wood, or sit by it for a while.")
 	_log("Walk into the portal to go back down to depth %d." % return_depth)
 	_tell_farmer()
+	_save_due = true
 
 
 ## True when this key continues the _SEQ keys typed so far (no more than 3
@@ -2995,6 +3057,203 @@ func _on_player_died(_p) -> void:
 	_log("You died %s at level %d. Press R to go back to your base, or Esc for the menu." % [where, player.level])
 	stats.last = {depth = depth, level = player.level, kills = run_kills, turns = turn, by = _hurt_by}
 	_save_stats()
+	RunSave.clear()  # the run is over, so Play starts a new one
+
+
+# --- Saving your run -----------------------------------------------------------
+
+## Saves your run (see run_save.gd), unless it's over.
+func _save_run() -> void:
+	_save_due = false
+	if _idle_save:
+		_idle_save.stop()
+	if state == State.DEAD:
+		return
+	if not RunSave.save(_run_save()):
+		_log("Couldn't save your run.")
+
+
+## Your run, the way run_save.gd saves it.
+func _run_save() -> Dictionary:
+	var run := {main = _vars(RUN_VARS), player = RunSave.unit_vars(player), ground = _vars(GROUND_VARS)}
+	if in_base():
+		if raid_wave > 0:
+			run.raid = _vars(RAID_VARS)
+			run.raid.raiders = enemies.filter(func(e): return e.raider and e.is_alive()).map(_enemy_save)
+	else:
+		run.food = food
+		run.floor = _vars(FLOOR_VARS)
+		run.floor.tiles = RunSave.to_rows(floor_cells, map_rect())
+		run.floor.seen = RunSave.to_rows(seen_cells, map_rect(), "1", "0")
+		run.enemies = enemies.filter(func(e): return e.is_alive()).map(_enemy_save)
+	return run
+
+
+## This script's variables called `names`, by name.
+func _vars(names: Array) -> Dictionary:
+	var vars := {}
+	for n in names:
+		vars[n] = get(n)
+	return vars
+
+
+## An enemy the way a saved run keeps it: its script, so a boss comes back as
+## one, and its variables.
+func _enemy_save(e) -> Dictionary:
+	return {script = e.get_script().resource_path, vars = RunSave.unit_vars(e)}
+
+
+## Carries on with a saved run (see run_save.gd): you just as you were, where
+## you were. In the dungeon, the floor is back as it was, or if its save is
+## broken, you're on a new floor at the same depth. In your base, the base is
+## built from its own save, and a raid that was on carries on.
+func _resume(run: Dictionary) -> void:
+	RunSave.set_vars(self, run.main, RUN_VARS)
+	RunSave.set_vars(player, run.player)
+	var cell := player.grid_pos
+	if not in_base():
+		var saved_food = run.get("food", {})
+		for id in food:
+			if typeof(saved_food) == TYPE_DICTIONARY and typeof(saved_food.get(id)) == TYPE_INT:
+				food[id] = maxi(0, saved_food[id])
+	var loaded := not in_base() and _load_floor(run.floor, run.get("enemies", []))
+	if not loaded:
+		_new_floor()  # your base, built from its own save, or a new floor at this depth
+	if in_base():
+		if _can_land(cell):
+			player.place(cell)
+		_resume_raid(run.get("raid"))
+	if in_base() or loaded:
+		_resume_ground(run.ground)
+	if not in_base() and enemies.is_empty() and stairs == NOWHERE:
+		_floor_cleared()  # only if the save lost them: a cleared floor always has stairs
+	_show_floor()
+	var welcome := "Welcome back! Your run carries on %s." % ("in your base" if in_base() else "on depth %d" % depth)
+	log_lines = log_lines.filter(func(line): return line != Keybinds.hint() and not line.begins_with("Welcome back!"))
+	_log(Keybinds.hint())
+	_log(welcome)
+	_tell_farmer()
+	state = State.PLAYER_TURN
+	_check_level_up()  # a level-up you hadn't picked a card for yet
+
+
+## The dungeon floor from a saved run: its tiles, the places you've seen, its
+## enemies, its stairs, shop, well and light hook, and you on it. False, with
+## nothing changed, if its tiles don't add up or you'd be in a wall.
+func _load_floor(saved: Dictionary, saved_enemies) -> bool:
+	var w = saved.get("map_w")
+	var h = saved.get("map_h")
+	if typeof(w) != TYPE_INT or typeof(h) != TYPE_INT or typeof(saved.get("map_origin")) != TYPE_VECTOR2I \
+			or w < 1 or h < 1 or w > RunSave.MAX_SIZE or h > RunSave.MAX_SIZE:
+		return false
+	var area := Rect2i(saved.map_origin, Vector2i(w, h))
+	var tiles := RunSave.from_rows(saved.get("tiles"), area)
+	if not tiles.has(player.grid_pos):
+		return false
+	_clear_floor()
+	RunSave.set_vars(self, saved, FLOOR_VARS)
+	floor_cells = tiles
+	seen_cells = RunSave.from_rows(saved.get("seen"), area, "1")
+	shop_stock = shop_stock.filter(func(item): return typeof(item) == TYPE_DICTIONARY \
+		and typeof(item.get("card")) == TYPE_DICTIONARY and typeof(item.get("sold")) == TYPE_BOOL)
+	for spot in ["stairs", "shop", "well", "hook"]:
+		if not floor_cells.has(get(spot)):
+			set(spot, NOWHERE)
+	if shop == NOWHERE:
+		shop_stock = []
+	_floor_art()
+	_build_astar()
+	for c in [shop, well]:  # the shopkeeper and the well stand in enemies' way
+		if c != NOWHERE:
+			astar.set_point_solid(c, true)
+	player.place(player.grid_pos)
+	if typeof(saved_enemies) == TYPE_ARRAY:
+		for e in saved_enemies:
+			_load_enemy(e)
+	return true
+
+
+## An enemy from a saved run, just as it was: as hurt, stuck in a bear trap,
+## resting, or winding up a big attack. Skipped if it's an odd one. In the
+## dungeon it's also skipped if it can't stand where it was. A raider that
+## can't comes back in from outside your land.
+func _load_enemy(saved) -> void:
+	if typeof(saved) != TYPE_DICTIONARY or typeof(saved.get("vars")) != TYPE_DICTIONARY:
+		return
+	var script = null
+	for known in [Enemy, Cow] + Raids.BOSSES:
+		if known.resource_path == saved.get("script"):
+			script = known
+	if script == null:
+		return
+	var e = script.new()
+	if e.has_method("setup_boss"):
+		e.setup_boss(1)  # for its art: the saved numbers go on top
+	else:
+		var kind := Enemy.kind_named(str(saved.vars.get("kind_name", "")))
+		if kind.is_empty():
+			e.free()
+			return
+		e.setup(kind, 1)
+	RunSave.set_vars(e, saved.vars)
+	var cell: Vector2i = e.grid_pos
+	var empty := func(c): return c != player.grid_pos and _enemy_at(c) == null and c != shop and c != well
+	if e.raider and not (empty.call(cell) and (_raid_ring.has(cell) or (floor_cells.has(cell) and not _blocks_enemies(cell)))):
+		var spots := _raid_ring.keys().filter(empty)
+		var far := spots.filter(func(c): return _dist(c, player.grid_pos) >= Raids.SPAWN_DIST)
+		cell = (far if not far.is_empty() else spots).pick_random() if not spots.is_empty() else NOWHERE
+	elif not e.raider and not (empty.call(cell) and floor_cells.has(cell)):
+		cell = NOWHERE
+	if cell == NOWHERE:
+		e.free()
+		return
+	_add_enemy(e, cell)
+
+
+## A raid that was on when the run was saved carries on: the same wave, the
+## damage done to what it hit, and its raiders. If none of them could come
+## back (your base was reset, say), the raid is over.
+func _resume_raid(saved) -> void:
+	if typeof(saved) != TYPE_DICTIONARY:
+		return
+	RunSave.set_vars(self, saved, RAID_VARS)
+	for c in wall_damage.keys():
+		if typeof(c) != TYPE_VECTOR2I or not _breakable(c) or typeof(wall_damage[c]) != TYPE_INT:
+			wall_damage.erase(c)
+	if raid_wave > 0:
+		_raid_ring = Raids.ring(land, map_rect())
+		_build_raid_astar()
+		var raiders = saved.get("raiders", [])
+		if typeof(raiders) == TYPE_ARRAY:
+			for r in raiders:
+				_load_enemy(r)
+	if raid_wave > 0 and raid_break == 0 and not enemies.any(func(e): return e.raider):
+		raid_wave = 0
+	if raid_wave <= 0:
+		raid_wave = 0
+		raid_break = 0
+		wall_damage.clear()
+		_raid_ring.clear()
+
+
+## Coins, materials and bear traps lying on the ground in a saved run, where
+## there's still ground for them.
+func _resume_ground(saved: Dictionary) -> void:
+	RunSave.set_vars(self, saved, GROUND_VARS)
+	for c in coins.keys():
+		if not floor_cells.has(c) or typeof(coins[c]) != TYPE_INT or coins[c] < 1:
+			coins.erase(c)
+	for c in loot.keys():
+		var pile = loot[c]
+		if floor_cells.has(c) and typeof(pile) == TYPE_DICTIONARY:
+			for m in pile.keys():
+				if m not in Builds.MATERIALS or typeof(pile[m]) != TYPE_INT or pile[m] < 1:
+					pile.erase(m)
+		if not floor_cells.has(c) or typeof(pile) != TYPE_DICTIONARY or pile.is_empty():
+			loot.erase(c)
+	for c in traps.keys():
+		if not floor_cells.has(c):
+			traps.erase(c)
 
 
 # --- Helpers -----------------------------------------------------------------
