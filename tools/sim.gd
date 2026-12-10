@@ -2,12 +2,15 @@ extends SceneTree
 # Headless smoke test: plays random turns and auto-picks cards.
 const Keybinds := preload("res://scripts/keybinds.gd")
 const Stats := preload("res://scripts/stats.gd")
+const RunSave := preload("res://scripts/run_save.gd")
 
 
 func _initialize():
 	Keybinds.save_path = "user://sim_keys.json"  # not your real keys: the bot presses the default ones
 	DirAccess.remove_absolute(Keybinds.save_path)
 	Stats.save_path = "user://sim_stats.json"  # and not your real stats
+	RunSave.save_path = "user://sim_run.json"  # or your real run
+	DirAccess.remove_absolute(RunSave.save_path)
 	var main = load("res://scenes/main.tscn").instantiate()
 	main.base_save_path = "user://sim_base.json"  # not your real base: the bot can walk into trees and chop them
 	DirAccess.remove_absolute(main.base_save_path)
@@ -56,6 +59,6 @@ func _initialize():
 	print("stats ", main.stats)
 	var base_path: String = main.base_save_path
 	main.free()  # it saves the stats as it goes, so the files are removed after
-	for path in [base_path, Stats.save_path]:
+	for path in [base_path, Stats.save_path, RunSave.save_path]:
 		DirAccess.remove_absolute(path)
 	quit()

@@ -1,14 +1,18 @@
 extends Control
 ## Options, opened from the title screen. See and change the keys (see
-## keybinds.gd): click a key, then press the new one. And reset your base to
-## how it was on your first run: that asks first, and its Yes button only
-## works after RESET_WAIT seconds, to give you time to think it over.
+## keybinds.gd): click a key, then press the new one. Copy your save code, or
+## load one (see save_code.gd). And reset your base to how it was on your
+## first run: that asks first, and its Yes button only works after
+## RESET_WAIT seconds, to give you time to think it over.
 
 signal closed
 
 const Scroll := preload("res://scripts/scroll.gd")
 const Keybinds := preload("res://scripts/keybinds.gd")
 const Base := preload("res://scripts/base.gd")
+const SaveCode := preload("res://scripts/save_code.gd")
+const RunSave := preload("res://scripts/run_save.gd")
+const CodeBox := preload("res://scripts/code_box.gd")
 
 const RESET_WAIT := 5.0  # seconds before you can say yes to resetting your base
 const FADED := Color(0.27, 0.16, 0.12, 0.7)  # Scroll.INK, see-through for hints
@@ -26,6 +30,15 @@ var _confirm: Control  # "Reset your base?" on top of everything
 var _yes: Button
 var _cancel: Button
 var _wait_left := 0.0  # seconds until the Yes button works
+var _code_button: Button
+var _codes: Control  # the save code box, on top of everything
+var _code_mode := ""  # what it's showing: "show" your code, "load" one, or "confirm" loading it
+var _code_title: Label
+var _code_text: Label
+var _code_box: CodeBox
+var _code_status: Label
+var _code_buttons := {}  # mode -> the row of buttons it has
+var _loading := {}  # the save files in the code that's about to be loaded
 
 
 func _ready() -> void:
@@ -61,10 +74,12 @@ func _ready() -> void:
 
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 40)
+	row.add_theme_constant_override("separation", 30)
 	box.add_child(row)
 	_defaults_button = Scroll.button("Default keys", 22, _on_defaults)
 	row.add_child(_defaults_button)
+	_code_button = Scroll.button("Save code", 22, _open_codes)
+	row.add_child(_code_button)
 	_reset_button = Scroll.button("Reset base progress", 22, _open_confirm)
 	row.add_child(_reset_button)
 	_status = _wrapped("", 15, Scroll.INK_HOVER)
@@ -74,6 +89,7 @@ func _ready() -> void:
 	box.add_child(back)
 
 	_build_confirm()
+	_build_codes()
 	hide()
 
 
@@ -110,6 +126,46 @@ func _build_confirm() -> void:
 		for side in ["focus_neighbor_top", "focus_neighbor_bottom"]:
 			pair[0].set(side, NodePath("."))
 	_confirm.hide()
+
+
+## The save code box: your code to copy, a box to paste one into, and
+## asking before one is loaded. A dark screen behind it, like the reset's.
+func _build_codes() -> void:
+	_codes = Control.new()
+	_codes.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_codes)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_codes.add_child(dim)
+	var panel := Rect2(130, 130, 700, 460)
+	_codes.add_child(Scroll.make(panel))
+	var box := _column(Scroll.inside(panel), 10)
+	_codes.add_child(box)
+	_code_title = Scroll.label("", 28)
+	box.add_child(_code_title)
+	_code_text = _wrapped("", 16, Scroll.INK)
+	box.add_child(_code_text)
+	_code_box = CodeBox.new()
+	_code_box.custom_minimum_size = Vector2(560, 130)
+	_code_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(_code_box)
+	_code_status = _wrapped("", 15, Scroll.INK_HOVER)
+	box.add_child(_code_status)
+	var rows := {
+		show = [Scroll.button("Copy", 22, _copy_code), Scroll.button("Load a code", 22, _show_codes.bind("load")), Scroll.button("Back", 22, _close_codes)],
+		load = [Scroll.button("Load", 22, _check_code), Scroll.button("Back", 22, _show_codes.bind("show"))],
+		confirm = [Scroll.button("Yes, load it", 22, _load_code), Scroll.button("Cancel", 22, _show_codes.bind("load"))],
+	}
+	for mode in rows:
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 40)
+		for b in rows[mode]:
+			row.add_child(b)
+		box.add_child(row)
+		_code_buttons[mode] = row
+	_codes.hide()
 
 
 func _column(rect: Rect2, gap: int) -> VBoxContainer:
@@ -157,6 +213,7 @@ func open() -> void:
 	_waiting = Vector2i(-1, -1)
 	_status.text = ""
 	_confirm.hide()
+	_codes.hide()
 	_refresh()
 	show()
 	(_slots[0][0] as Button).grab_focus()
@@ -255,11 +312,87 @@ func _reset_base() -> void:
 	_status.text = "Your base is back to the start." if Base.reset_save(base_save_path) else "Couldn't reset your base."
 
 
+## Save code: your progress now as a code, picked out and ready to copy.
+func _open_codes() -> void:
+	_status.text = ""
+	_code_status.text = ""
+	_codes.show()
+	_show_codes("show")
+
+
+## The save code box showing `mode`: "show" your code, "load" one (an empty
+## box to paste it into), or "confirm" loading the one pasted in.
+func _show_codes(mode: String) -> void:
+	_code_mode = mode
+	for m in _code_buttons:
+		_code_buttons[m].visible = m == mode
+	_code_box.visible = mode != "confirm"
+	if mode == "show":
+		_loading = {}
+		_code_title.text = "Save code"
+		_code_text.text = "All your progress in one code: your base, your run, your stats and your keys. Copy it and keep it somewhere safe. Load a code puts it back, on another computer or in another browser too."
+		_code_box.show_code(SaveCode.make(base_save_path), false)
+	elif mode == "load":
+		_code_title.text = "Load a save code"
+		_code_text.text = "Paste a save code in the box, then press Load. It takes the place of all your progress here: your base, your run, your stats and your keys."
+		# Back from Cancel, the code you pasted is still there.
+		_code_box.show_code(_code_box.code() if not _loading.is_empty() else "", true)
+		_code_status.text = ""
+	else:
+		_code_title.text = "Load this code?"
+		_code_text.text = "%s Your base, your run, your stats and your keys here now are replaced by the code's, for good." % SaveCode.describe(_loading)
+		(_code_buttons.confirm.get_child(1) as Button).grab_focus()  # Cancel, like the reset
+
+
+func _copy_code() -> void:
+	_code_status.text = "Copied!" if _code_box.copy() else "It's picked out: press Ctrl+C (Cmd+C on a Mac) to copy it."
+
+
+## Load: checks the code in the box, and asks before it's loaded.
+func _check_code() -> void:
+	var got := SaveCode.read(_code_box.code())
+	if got.has("error"):
+		_code_status.text = got.error
+		return
+	_loading = got.files
+	_code_status.text = ""
+	_show_codes("confirm")
+
+
+## Yes, load it: the code's progress takes the place of yours.
+func _load_code() -> void:
+	if _loading.is_empty():
+		return
+	var ok := SaveCode.apply(_loading, base_save_path)
+	_loading = {}
+	_refresh()  # the code's keys
+	_show_codes("show")
+	if not ok:
+		_code_status.text = "Couldn't load all of it."
+	elif RunSave.exists():
+		_code_status.text = "Loaded! Go back and press Continue to carry on."
+	else:
+		_code_status.text = "Loaded! It has no run in it, so Play starts a new one."
+
+
+func _close_codes() -> void:
+	_codes.hide()
+	_loading = {}
+	_code_button.grab_focus()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if visible and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		if _confirm.visible:
 			_close_confirm()
+		elif _codes.visible:
+			if _code_mode == "confirm":
+				_show_codes("load")
+			elif _code_mode == "load":
+				_show_codes("show")
+			else:
+				_close_codes()
 		else:
 			_close()
 
@@ -267,5 +400,6 @@ func _unhandled_input(event: InputEvent) -> void:
 func _close() -> void:
 	_waiting = Vector2i(-1, -1)
 	_confirm.hide()
+	_codes.hide()
 	hide()
 	closed.emit()
