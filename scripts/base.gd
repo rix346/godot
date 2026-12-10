@@ -102,6 +102,12 @@ static func plot_rect(p: Vector2i) -> Rect2i:
 	return Rect2i(p * PLOT, PLOT)
 
 
+## All 9 plots: LAYOUT's and the 8 around it. Walking off its edge, from
+## land you bought, takes you out into the overworld (see overworld.gd).
+static func all_land() -> Rect2i:
+	return Rect2i(plot_rect(Vector2i(-1, -1)).position, PLOT * 3)
+
+
 ## The plots you own: HOME and the ones you bought.
 static func owned(land: Dictionary) -> Array:
 	return [HOME] + land.keys()

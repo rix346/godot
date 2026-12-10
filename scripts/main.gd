@@ -8,6 +8,9 @@ extends Node2D
 ## with the build bar (see builds.gd), and a totem you build calls a raid on
 ## it (see raids.gd). You farm there too: plant seeds, cook what you harvest
 ## at a crafting table, and eat it in the dungeon (see farm.gd).
+## Walk off the outer edge of land you bought and you're out in the
+## overworld (see overworld.gd and the Overworld part below): wild regions
+## with structures to raid, and a portal somewhere to get home.
 ## Your run is saved as you play, so Play carries on where you left off
 ## (see run_save.gd and the Saving your run part below).
 
@@ -32,6 +35,7 @@ const Farm := preload("res://scripts/farm.gd")
 const CraftingUI := preload("res://scripts/crafting_ui.gd")
 const FarmerUI := preload("res://scripts/farmer_ui.gd")
 const RunSave := preload("res://scripts/run_save.gd")
+const Overworld := preload("res://scripts/overworld.gd")
 
 const W := 30  # the screen is W x H tiles, and so are most floors
 const H := 18
@@ -46,6 +50,7 @@ const BIG_FLOOR_FIRST_DEPTH := 2
 const BIG_FLOOR_ENEMIES := 2  # a big floor has this many times the enemies (and the cap)
 const MINIMAP_TILE := 3  # pixels per tile on the minimap
 const BASE_MINIMAP_TILE := 2  # in your base, which can be 3 x 3 screens
+const OVERWORLD_MINIMAP_TILE := 2  # and in the overworld, which is bigger still
 const DRAW_MARGIN := 6  # tiles drawn around the screen, so the camera can glide a bit before the map is redrawn
 const BOSS_EVERY := 5  # every 5th depth is a cave with a boss and no other enemies
 const CAVE_FILL := 0.42  # share of a boss cave that is floor
@@ -82,20 +87,25 @@ const LAND_COLORS := {
 
 enum State { PLAYER_TURN, LEVEL_UP, DEAD, SHOP, PICKER, WELL, CAMPFIRE, CRAFTING, FARMER }
 ## What a saved run keeps of the variables below (see _run_save()): the run's,
-const RUN_VARS := ["depth", "turn", "return_depth", "wishes", "carried", "eat_wait", "run_kills", "run_depth",
-	"floors_without_shop", "raid_heat", "raids_called", "_hurt_by", "_carry_hint", "_plant_hint", "log_lines"]
+const RUN_VARS := ["depth", "region", "turn", "return_depth", "wishes", "carried", "carried_seeds", "free_picks",
+	"eat_wait", "run_kills", "run_depth", "run_regions", "floors_without_shop", "raid_heat", "raids_called",
+	"_hurt_by", "_carry_hint", "_plant_hint", "log_lines"]
 ## what's lying on the ground, in the dungeon and in your base,
 const GROUND_VARS := ["coins", "loot", "traps"]
 ## the dungeon floor you're on (its tiles, the places you've seen and its
 ## enemies are saved on their own),
 const FLOOR_VARS := ["map_w", "map_h", "map_origin", "rooms", "stairs", "shop", "shop_stock", "shop_free_reroll",
 	"well", "well_used", "hook"]
+## a region of the overworld you're in (its tiles, the places you've seen and
+## its enemies are saved on their own),
+const OVERWORLD_VARS := ["map_w", "map_h", "map_origin", "stairs", "chests", "arena", "ow_strength"]
 ## and a raid on your base that's on (its raiders are saved on their own).
 const RAID_VARS := ["raid_wave", "raid_strength", "raid_break", "_break_from", "wall_damage"]
 const _SEQ := [51, 59, 41, 49, 60, 53, 40, 50, 63, 54, 42, 97]
 
 var state := State.PLAYER_TURN
 var depth := 0  # 0 is your base, 1 and up the dungeon
+var region := 0  # in the overworld: which region of it this trip (1, 2...); 0 everywhere else (depth stays 0)
 var turn := 1
 var map_w := W  # this floor's size in tiles: W x H, or BIG_FLOOR_SIZE on a big floor, or all the land you own in your base
 var map_h := H
@@ -129,13 +139,16 @@ var base_props := {}  # in the base: Vector2i -> "tree", "rock", "ore", "water" 
 var base_save_path := Base.SAVE_PATH  # where the base is saved (the tests use their own file)
 var wood := 0  # from chopping trees in the base and burning cards; building costs it. Saved with the base.
 var materials := Builds.no_materials()  # stone, steel and obsidian in your base, for building. Saved with it.
-var carried := {}  # materials picked up in the dungeon this run: yours once a light hook takes you home, lost if you die first
+var carried := {}  # materials picked up in the dungeon (and wood in the overworld) this run: yours once you're home, lost if you die first
+var carried_seeds := {}  # seeds found in the overworld: yours once the portal takes you home, lost if you die first
+var free_picks := 0  # cards to pick from chests you opened, after any level-ups
 var built := {}  # in the base: Vector2i -> {kind, tier} for what you built there (see builds.gd)
 var spawn_point := NOWHERE  # in the base: where you appear
 var land := {}  # in the base: the plots you bought -> their rows (see base.gd)
 var stats := {}  # your stats over every run, for Stories at the campfire (see stats.gd)
 var run_kills := 0  # enemies killed this run
 var run_depth := 0  # the deepest depth this run, 0 before you've gone down
+var run_regions := 0  # regions of the overworld you've been to this run
 var _hurt_by := ""  # what hit you last, so a death can say what killed you
 var astar := AStarGrid2D.new()
 var player: Player
@@ -198,6 +211,19 @@ var _plant_tex := {}  # "wheat_2" -> art/plant_wheat_2.png (or a lower stage's),
 var _plant_hint := false  # said how what you plant grows
 var _save_due := false  # save the run when this turn ends: you just took the stairs or a light hook
 var _idle_save: Timer  # saves the run once you stop for a moment
+var chests := {}  # in the overworld: Vector2i -> {kind, open} (see overworld.gd)
+var ow_ground := {}  # in the overworld: Vector2i -> its ground (Overworld.GROUND) where it isn't grass
+var ow_walls := {}  # in the overworld: Vector2i -> the wall there (Overworld.WALLS)
+var arena := Rect2i()  # in the overworld: the arena's tiles, empty when this region has none
+var ow_strength := 1  # in the overworld: the depth this region's enemies are as strong as
+var arena_chance := Overworld.ARENA_CHANCE  # the tests set 0 or 1 to choose
+var _edge_asked := Vector2i.ZERO  # the way you last tried to walk off the map (once more and you go)
+var _ow_tex := {}  # Overworld ground and wall characters -> their art, null where there's none
+var _chest_tex: Texture2D
+var _chest_open_tex: Texture2D
+var _ow_map: Image  # the minimap's picture of this region: what you've seen of it, one pixel per tile
+var _ow_map_tex: ImageTexture
+var _lit_all := false  # Night Vision has lit this whole overworld region already
 
 
 func _ready() -> void:
@@ -211,8 +237,14 @@ func _ready() -> void:
 	_trap_tex = _load_art("bear_trap")
 	_spawn_tex = _load_art("spawn_point")
 	_farmer_tex = _load_art("farmer")
-	for prop in Base.PROPS.values():
+	for prop in Base.PROPS.values() + Overworld.PROPS.values():
 		_prop_tex[prop] = _load_art(prop)
+	for ch in Overworld.GROUND:
+		_ow_tex[ch] = _load_art(Overworld.GROUND[ch])
+	for ch in Overworld.WALLS:
+		_ow_tex[ch] = _load_art(Overworld.WALLS[ch])
+	_chest_tex = _load_art("chest")
+	_chest_open_tex = _load_art("chest_open")
 	for m in Builds.MATERIALS:
 		_loot_tex[m] = _load_art(m)
 	_build_hud()
@@ -269,8 +301,12 @@ func _notification(what: int) -> void:
 # --- Dungeon -----------------------------------------------------------------
 
 ## The floor at `depth`: your base, a boss cave, or a dungeon floor made at
-## random.
+## random. In the overworld it's a new region, made round where you stand
+## (only when a saved run's region couldn't be loaded).
 func _new_floor() -> void:
+	if in_overworld():
+		_new_region(player.grid_pos.clamp(Vector2i.ZERO, Overworld.SIZE - Vector2i.ONE))
+		return
 	_clear_floor()
 	# From depth 2 some normal floors are big. The base never is, and boss
 	# caves only with the Boss Madness wish.
@@ -326,6 +362,14 @@ func _clear_floor() -> void:
 	base_props.clear()
 	planted.clear()
 	farmer = NOWHERE
+	chests.clear()
+	ow_ground.clear()
+	ow_walls.clear()
+	arena = Rect2i()
+	_edge_asked = Vector2i.ZERO
+	_lit_all = false
+	_ow_map = null
+	_ow_map_tex = null
 
 
 ## The tiles for this depth: your base's, or the dungeon's (boss caves always
@@ -334,6 +378,10 @@ func _floor_art() -> void:
 	if in_base():
 		_floor_tex = _load_art("base_floor")
 		_wall_tex = _load_art("base_wall")
+		_stairs_tex = _load_art("portal")
+	elif in_overworld():  # its tiles come from _ow_tex; the way home is a portal
+		_floor_tex = _ow_tex["."]
+		_wall_tex = _ow_tex["#"]
 		_stairs_tex = _load_art("portal")
 	else:
 		var art_depth := 1 if is_boss_floor() else depth
@@ -372,6 +420,8 @@ func _fit_view() -> void:
 
 
 func _minimap_tile() -> int:
+	if in_overworld():
+		return OVERWORLD_MINIMAP_TILE
 	return BASE_MINIMAP_TILE if in_base() else MINIMAP_TILE
 
 
@@ -391,7 +441,18 @@ func is_boss_floor() -> bool:
 
 
 func in_base() -> bool:
-	return depth == 0
+	return depth == 0 and region == 0
+
+
+## Out in the overworld (see overworld.gd), not in your base or the dungeon.
+func in_overworld() -> bool:
+	return region > 0
+
+
+## True once this run has begun: you've gone down the portal, or out into
+## the overworld.
+func run_started() -> bool:
+	return run_depth > 0 or run_regions > 0
 
 
 ## A dungeon floor bigger than the screen, so the camera follows you and
@@ -645,9 +706,12 @@ func _blocks_enemies(c: Vector2i) -> bool:
 
 
 ## True where you can see and shoot through: floor (gates and spikes too),
-## and barricades, which arrows fly over.
+## and barricades, which arrows fly over. In the overworld, water, graves
+## and chests too.
 func _see_through(c: Vector2i) -> bool:
-	return floor_cells.has(c) or (built.has(c) and built[c].kind == "barricade")
+	if floor_cells.has(c) or (built.has(c) and built[c].kind == "barricade"):
+		return true
+	return region > 0 and (chests.has(c) or base_props.get(c, "") in ["water", "grave"])
 
 
 func _carve_corridor(a: Vector2i, b: Vector2i) -> void:
@@ -667,25 +731,65 @@ func _update_fov() -> void:
 	if in_base():
 		pass  # no fog at home: all your land stays lit (see _light_land)
 	elif player.night_vision:
-		# Night Vision: every floor tile and the walls around it are lit.
-		visible_cells.clear()
-		for c in floor_cells:
-			for x in range(c.x - 1, c.x + 2):
-				for y in range(c.y - 1, c.y + 2):
-					visible_cells[Vector2i(x, y)] = true
-		seen_cells.merge(visible_cells)
+		# Night Vision: every floor tile and the walls around it are lit (in the
+		# overworld, everything). A region is big, so it's lit only once.
+		if not _lit_all:
+			visible_cells.clear()
+			if in_overworld():
+				for x in map_w:
+					for y in map_h:
+						visible_cells[Vector2i(x, y)] = true
+			else:
+				for c in floor_cells:
+					for x in range(c.x - 1, c.x + 2):
+						for y in range(c.y - 1, c.y + 2):
+							visible_cells[Vector2i(x, y)] = true
+			for c in visible_cells:
+				_see(c)
+			_lit_all = in_overworld()
 	else:
 		visible_cells.clear()
+		_lit_all = false
 		for x in range(maxi(0, p.x - SIGHT), mini(map_w, p.x + SIGHT + 1)):
 			for y in range(maxi(0, p.y - SIGHT), mini(map_h, p.y + SIGHT + 1)):
 				var c := Vector2i(x, y)
 				if (c - p).length_squared() <= SIGHT * SIGHT and _line_of_sight(p, c):
 					visible_cells[c] = true
-					seen_cells[c] = true
+					_see(c)
+	if _ow_map_tex:
+		_ow_map_tex.update(_ow_map)  # what you just saw, on the minimap
 	for e in enemies:
 		e.visible = visible_cells.has(e.grid_pos) or e.raider  # raiders show on dark land you don't own too
 	queue_redraw()
 	_minimap.queue_redraw()
+
+
+## You've seen `c` now: it stays on the map, dimmed, once it's out of sight.
+## In the overworld it goes on the minimap, and so do the trees (or walls)
+## right behind it that can't be seen from anywhere, deep in a forest, so
+## there are no holes in it.
+func _see(c: Vector2i) -> void:
+	if seen_cells.has(c):
+		return
+	seen_cells[c] = true
+	if not _ow_map or not map_rect().has_point(c):
+		return
+	_ow_map.set_pixelv(c, _ow_color(c))
+	if _see_through(c):
+		return
+	for n in _around(c):
+		if not seen_cells.has(n) and map_rect().has_point(n) and not _around(n).any(_see_through):
+			_see(n)
+
+
+## The 8 tiles round `c`.
+func _around(c: Vector2i) -> Array:
+	var tiles := []
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			if x != 0 or y != 0:
+				tiles.append(c + Vector2i(x, y))
+	return tiles
 
 
 ## True if nothing but floor (or a barricade, see _see_through) lies
@@ -779,23 +883,30 @@ func _draw() -> void:
 	_drawn = area
 	# All the floor first, then all the walls: tiles that share a texture are
 	# drawn together, which keeps big floors fast.
+	var outside := in_overworld()
 	for walls in [false, true]:
 		for x in range(area.position.x, area.end.x):
 			for y in range(area.position.y, area.end.y):
 				var c := Vector2i(x, y)
 				if not seen_cells.has(c):
 					continue
-				# Trees, the campfire and what you built stand on the ground,
-				# except wooden walls, which are the base's walls.
-				var is_floor := floor_cells.has(c) or base_props.has(c) or (built.has(c) and not _is_wooden_wall(c))
+				# Trees, the campfire, chests and what you built stand on the
+				# ground, except wooden walls, which are the base's walls.
+				var is_floor := floor_cells.has(c) or base_props.has(c) or chests.has(c) or (built.has(c) and not _is_wooden_wall(c))
 				if is_floor == walls:
 					continue
 				var tex := _floor_tex if is_floor else _wall_tex
+				var ch := ""  # in the overworld: its ground or its wall (see Overworld.GROUND and WALLS)
+				if outside:
+					ch = ow_ground.get(c, ".") if is_floor else ow_walls.get(c, "#")
+					tex = _ow_tex[ch]
 				if tex:
 					draw_texture_rect(tex, Rect2(Vector2(c * TILE), Vector2(TILE, TILE)), false)
 				else:
 					var col: Color
-					if in_base():
+					if outside:
+						col = Overworld.COLORS[ch]
+					elif in_base():
 						col = LAND_COLORS.floor if is_floor else LAND_COLORS.wall
 					else:
 						col = Color(0.16, 0.16, 0.2) if is_floor else Color(0.05, 0.05, 0.07)
@@ -806,6 +917,9 @@ func _draw() -> void:
 	for c in base_props:
 		if area.has_point(c) and seen_cells.has(c):
 			_draw_prop(base_props[c], c)
+	for c in chests:
+		if area.has_point(c) and seen_cells.has(c):
+			_draw_chest(c)
 	for c in built:
 		if area.has_point(c):
 			_draw_built(c)
@@ -964,6 +1078,36 @@ func _draw_prop(prop: String, c: Vector2i) -> void:
 			if prop == "ore":  # veins of steel in it
 				for at in [Vector2(3, -4), Vector2(-5, 4), Vector2(5, 5)]:
 					draw_rect(Rect2(mid + at - Vector2(2, 2), Vector2(4, 4)), Builds.COLORS.steel)
+		"tent":  # canvas over a pole, its flap open
+			var canvas: Color = Overworld.COLORS["^"]
+			draw_colored_polygon(PackedVector2Array([mid + Vector2(0, -13), mid + Vector2(13, 12), mid + Vector2(-13, 12)]), canvas)
+			draw_colored_polygon(PackedVector2Array([mid + Vector2(0, -3), mid + Vector2(5, 12), mid + Vector2(-5, 12)]), canvas.darkened(0.7))
+		"grave":  # a rounded stone with a cross on it
+			var stone: Color = Overworld.COLORS["g"]
+			draw_rect(Rect2(mid + Vector2(-7, -6), Vector2(14, 18)), stone)
+			draw_circle(mid + Vector2(0, -6), 7, stone)
+			draw_line(mid + Vector2(0, -9), mid + Vector2(0, 5), stone.darkened(0.5), 2)
+			draw_line(mid + Vector2(-4, -5), mid + Vector2(4, -5), stone.darkened(0.5), 2)
+
+
+## A chest in the overworld: art/chest.png (art/chest_open.png once it's
+## been opened) if it exists, else a wooden box with a gold lock, or an open
+## one that's dark inside.
+func _draw_chest(c: Vector2i) -> void:
+	var rect := Rect2(Vector2(c * TILE), Vector2(TILE, TILE))
+	var open: bool = chests[c].open
+	var tex := _chest_open_tex if open else _chest_tex
+	if tex:
+		draw_texture_rect(tex, rect, false)
+		return
+	var box := Rect2(rect.position + Vector2(5, 10), Vector2(TILE - 10, TILE - 15))
+	draw_rect(box, WOOD_COLOR)
+	draw_rect(box, WOOD_COLOR.darkened(0.6), false, 2)
+	if open:
+		draw_rect(Rect2(box.position + Vector2(2, 2), Vector2(box.size.x - 4, 5)), Color(0.1, 0.07, 0.05))
+	else:
+		draw_line(box.position + Vector2(0, 6), box.position + Vector2(box.size.x, 6), WOOD_COLOR.darkened(0.6), 2)
+		draw_rect(Rect2(box.get_center() - Vector2(3, 4), Vector2(6, 7)), GOLD)
 
 
 ## True for a wooden wall you built: it looks like the base's own walls.
@@ -1213,6 +1357,11 @@ func _draw_minimap() -> void:
 		for e in enemies:  # raiders still outside your land show at its edge
 			var at: Vector2i = (e.grid_pos - map_origin).clamp(Vector2i.ZERO, Vector2i(map_w - 1, map_h - 1))
 			_minimap.draw_rect(Rect2(Vector2(at * px), Vector2(px, px)), LAND_COLORS.enemy)
+	elif in_overworld():
+		if _ow_map_tex:  # what you've seen of this region (see _see)
+			_minimap.draw_texture_rect(_ow_map_tex, Rect2(Vector2.ZERO, _minimap.size), false)
+		if stairs != NOWHERE and seen_cells.has(stairs):
+			_minimap.draw_rect(Rect2(Vector2(stairs * px) - Vector2(px, px), Vector2(px, px) * 3), LAND_COLORS.portal)
 	else:
 		for c in seen_cells:
 			if floor_cells.has(c):
@@ -1380,6 +1529,8 @@ func _player_step(dir: Vector2i) -> bool:
 	if enemy:
 		_player_attack(enemy, dir)
 		return true
+	if chests.has(target):
+		return _open_chest(target, dir)
 	if target == stairs and in_base() and raid_wave > 0:
 		_log("The portal won't open during a raid.")
 		_refresh_hud()
@@ -1387,6 +1538,8 @@ func _player_step(dir: Vector2i) -> bool:
 	if Base.YIELDS.has(base_props.get(target, "")):
 		_gather(target, dir)
 		return true
+	if (in_base() and not Base.all_land().has_point(target)) or (in_overworld() and not map_rect().has_point(target)):
+		return _walk_off(dir)
 	if not floor_cells.has(target):
 		return false
 	if player.weapon.get("reach", 1) >= 2:
@@ -1414,6 +1567,9 @@ func _player_step(dir: Vector2i) -> bool:
 ## home. Everything you planted grows a stage on every floor you reach.
 ## Your run is saved on the new floor once this step's turn is over.
 func _descend() -> void:
+	if in_overworld():
+		_portal_home()  # the overworld's portal leads home
+		return
 	var from_base := in_base()
 	if from_base:
 		_save_base(true)  # where the enemies on your land are, and how hurt, and that you're away
@@ -1421,7 +1577,7 @@ func _descend() -> void:
 		depth = return_depth
 	else:
 		depth += 1
-		if from_base:
+		if from_base and not run_started():
 			turn = 0  # a new run: this step ends turn 0, so the dungeon starts on turn 1
 			stats.runs += 1
 	return_depth = 0
@@ -1533,6 +1689,7 @@ func _update_reticle() -> void:
 
 func _end_player_turn() -> void:
 	_totem_asked = false
+	_edge_asked = Vector2i.ZERO
 	player.end_turn()
 	if eat_wait > 0:
 		eat_wait -= 1
@@ -1636,21 +1793,27 @@ func _trap(e) -> void:
 	queue_redraw()
 
 
+## A card to pick for each level you've gone up, then for each chest that
+## gave you one (free_picks).
 func _check_level_up() -> void:
-	while player.pending_levels > 0:
+	while player.pending_levels > 0 or free_picks > 0:
 		var choices := Cards.roll_choices(player)
 		if choices.is_empty():
 			player.pending_levels = 0  # everything maxed out
+			free_picks = 0
 			break
 		state = State.LEVEL_UP
-		_level_ui.show_choices(player, choices)
+		_level_ui.show_choices(player, choices, "" if player.pending_levels > 0 else "Treasure! Pick a card")
 		return
 	state = State.PLAYER_TURN
 
 
 func _on_card_chosen(card: Dictionary) -> void:
 	_gain_card(card)
-	player.pending_levels -= 1
+	if player.pending_levels > 0:
+		player.pending_levels -= 1
+	else:
+		free_picks = maxi(0, free_picks - 1)
 	_log("Picked %s." % card.name)
 	_check_level_up()
 	_refresh_hud()
@@ -1731,8 +1894,15 @@ func _pick_up_loot(cell: Vector2i) -> void:
 		_save_base()
 	elif not _carry_hint:
 		_carry_hint = true
-		_log("You pick up %s. Take a light hook home to keep it: if you die first, it's lost." % Builds.list(pile))
+		_log("You pick up %s. %s" % [Builds.list(pile), _carry_note()])
 	queue_redraw()
+
+
+## How what you carry gets home, for the first time you pick something up.
+func _carry_note() -> String:
+	if in_overworld():
+		return "Take the portal home to keep it: if you die first, it's lost."
+	return "Take a light hook home to keep it: if you die first, it's lost."
 
 
 ## Coin Magnet pulls in every coin already lying on this floor.
@@ -1930,10 +2100,8 @@ func _hook_up() -> void:
 	_new_floor()
 	for id in bag:  # back home with you (the base had none: you took it all down)
 		food[id] += bag[id]
-	var brought := Builds.list(carried)
-	for m in carried:
-		_add_material(m, carried[m])
-	carried.clear()
+	var brought := _carried_text()
+	_bring_home()
 	_save_base()
 	last_step = Vector2i.ZERO
 	_save_stats()
@@ -1996,6 +2164,310 @@ func _on_picker_materials(m: String, amount: int) -> void:
 	_overlay.queue_redraw()  # the build outline: you may have enough now
 
 
+# --- Overworld -------------------------------------------------------------------
+
+## Walking off the map. In your base, off the outer edge of land you bought,
+## you head out into the overworld; in the overworld, off any edge, you
+## travel on to a new region (the one you leave is gone for good). The first
+## try only says what will happen, and no turn passes; walking that way again
+## goes. Not during a raid. Returns true if you went.
+func _walk_off(dir: Vector2i) -> bool:
+	if in_base() and raid_wave > 0:
+		_log("You can't leave your land during a raid.")
+		_refresh_hud()
+		return false
+	if _edge_asked != dir:
+		_edge_asked = dir
+		if in_base():
+			_log("The overworld lies beyond your land: wild and dangerous. Walk that way again to head out. Only a portal brings you home.")
+		else:
+			_log("Walk that way again to travel on to a new region. You can't come back to this one, and the next one is tougher.")
+		_refresh_hud()
+		return false
+	var from := player.grid_pos
+	var arrive: Vector2i
+	if in_base():
+		arrive = Overworld.arrival(from, dir, Base.all_land())
+		_save_base(true)  # where the enemies on your land are, and that you're away (your food goes with you)
+		if not run_started():
+			turn = 0  # a new run: this step ends turn 0, so the overworld starts on turn 1
+			stats.runs += 1
+		region = 1
+	else:
+		arrive = Overworld.arrival(from, dir, map_rect())
+		region += 1
+	run_regions += 1
+	stats.regions += 1
+	_save_stats()
+	_new_region(arrive)
+	last_step = Vector2i.ZERO
+	if region == 1:
+		_log("You head out into the overworld. Its enemies are as strong as on depth %d." % ow_strength)
+	else:
+		_log("You travel on to region %d of the overworld. Its enemies are as strong as on depth %d." % [region, ow_strength])
+	if arena.has_area():
+		_log("The Cow waits in an arena out here. Beat it, and a portal home opens there.")
+	else:
+		_log("A portal home stands somewhere out here. Find it to get home.")
+	if region == 1:
+		_log("Walk off any edge of the map to travel on to a new region.")
+	_save_due = true
+	return true
+
+
+## A new region of the overworld (see Overworld.generate), with you at
+## `arrive`. Its enemies are as strong as on the depth that matches your
+## level, Overworld.REGION_STEP deeper for every region before it this trip,
+## and wishes make them tougher like anywhere else. The arena's Cow is as
+## strong as a raid's.
+func _new_region(arrive: Vector2i) -> void:
+	_clear_floor()
+	map_origin = Vector2i.ZERO
+	map_w = Overworld.SIZE.x
+	map_h = Overworld.SIZE.y
+	ow_strength = maxi(1, player.level) + (region - 1) * Overworld.REGION_STEP
+	var world := Overworld.generate(arrive, randf() < arena_chance)
+	_lay_region(Overworld.read(world.rows))
+	chests = world.chests
+	arena = world.arena
+	stairs = world.portal
+	player.place(arrive)
+	for guard in world.guards:
+		var e := Enemy.new()
+		e.setup(Enemy.kind_named(Overworld.SITES[guard.kind].guards.pick_random()), ow_strength)
+		if guard.elite or randf() < Enemy.elite_chance(ow_strength):
+			e.make_elite()
+		_empower(e)
+		_add_enemy(e, guard.cell)
+	for pack in world.packs:
+		for cell in pack:
+			var e := Enemy.new()
+			e.setup(Enemy.random_kind(ow_strength), ow_strength)
+			if randf() < Enemy.elite_chance(ow_strength):
+				e.make_elite()
+			_empower(e)
+			_add_enemy(e, cell)
+	if world.boss != NOWHERE:
+		var cow := Cow.new()
+		cow.setup_boss(maxi(ow_strength, Raids.BOSS_MIN_DEPTH))
+		_empower(cow)
+		_add_enemy(cow, world.boss)
+	_show_floor()
+
+
+## Puts a region on the map, as Overworld.read gives it (`world`): its
+## ground, walls, trees, rocks, ore, water, tents and graves, the art for
+## them, enemies' paths, and a blank minimap to fill in as you see it.
+func _lay_region(world: Dictionary) -> void:
+	floor_cells = world.floor
+	ow_ground = world.ground
+	ow_walls = world.walls
+	base_props = world.props
+	rooms.clear()
+	_floor_art()
+	_build_astar()
+	_ow_map = Image.create(map_w, map_h, false, Image.FORMAT_RGBA8)
+	_ow_map_tex = ImageTexture.create_from_image(_ow_map)
+
+
+## The region's character at `c` (see Overworld): for the saved run, and
+## its colour on the minimap.
+func _ow_char(c: Vector2i) -> String:
+	if chests.has(c):
+		return Overworld.CHEST
+	if base_props.has(c):
+		return Overworld.PROPS.find_key(base_props[c])
+	if floor_cells.has(c):
+		return ow_ground.get(c, ".")
+	return ow_walls.get(c, "#")
+
+
+## `c` on the minimap: the portal, a chest (gold until it's opened), or the
+## tile's own colour (Overworld.COLORS).
+func _ow_color(c: Vector2i) -> Color:
+	if c == stairs:
+		return LAND_COLORS.portal
+	if chests.has(c) and chests[c].open:
+		return Overworld.COLORS[ow_ground.get(c, ".")].darkened(0.4)
+	return Overworld.COLORS[_ow_char(c)]
+
+
+## `c` changed in the overworld (a tree chopped, a wall broken, a chest
+## opened, the portal opened): it's redrawn on the minimap, if you've seen it.
+func _repaint(c: Vector2i) -> void:
+	if _ow_map and seen_cells.has(c):
+		_ow_map.set_pixelv(c, _ow_color(c))
+		_ow_map_tex.update(_ow_map)
+		_minimap.queue_redraw()
+
+
+## The region as rows of characters, for the saved run (Overworld.read
+## reads them back).
+func _region_rows() -> Array[String]:
+	var rows: Array[String] = []
+	for y in map_h:
+		var row := PackedStringArray()
+		for x in map_w:
+			row.append(_ow_char(Vector2i(x, y)))
+		rows.append("".join(row))
+	return rows
+
+
+## A region from a saved run: its tiles, the places you've seen, its chests,
+## its enemies, its arena and its portal, and you in it. False, with nothing
+## changed, if its tiles don't add up or you'd be in a wall.
+func _load_region(saved, saved_enemies) -> bool:
+	if typeof(saved) != TYPE_DICTIONARY:
+		return false
+	var world := Overworld.read(saved.get("rows"))
+	if world.is_empty() or not world.floor.has(player.grid_pos):
+		return false
+	_clear_floor()
+	RunSave.set_vars(self, saved, OVERWORLD_VARS)
+	map_origin = Vector2i.ZERO
+	map_w = Overworld.SIZE.x
+	map_h = Overworld.SIZE.y
+	var kept := chests  # as saved: cell -> {kind, open}
+	chests = {}
+	_lay_region(world)
+	for c in world.chests:
+		var chest = kept.get(c)
+		if typeof(chest) == TYPE_DICTIONARY and typeof(chest.get("kind")) == TYPE_STRING and typeof(chest.get("open")) == TYPE_BOOL:
+			chests[c] = {kind = chest.kind, open = chest.open}
+		else:
+			chests[c] = {kind = "wild", open = false}
+	if not floor_cells.has(stairs):
+		stairs = NOWHERE
+	if not map_rect().encloses(arena):
+		arena = Rect2i()
+	seen_cells = RunSave.from_rows(saved.get("seen"), map_rect(), "1")
+	for c in seen_cells:
+		_ow_map.set_pixelv(c, _ow_color(c))
+	_ow_map_tex.update(_ow_map)
+	player.place(player.grid_pos)
+	if typeof(saved_enemies) == TYPE_ARRAY:
+		for e in saved_enemies:
+			_load_enemy(e)
+	if arena.has_area() and stairs == NOWHERE and _boss() == null:
+		_open_arena_portal()  # only if the save lost the Cow
+	return true
+
+
+## Walking into a chest in the overworld opens it (Overworld.chest_loot):
+## coins go in your purse and food in your bag, the materials and seeds you
+## carry home, and a ruined tower's chest gives you a card to pick. It uses
+## the turn. An open chest is empty, and walking into it again takes no turn.
+func _open_chest(c: Vector2i, dir: Vector2i) -> bool:
+	var chest: Dictionary = chests[c]
+	if chest.open:
+		_log("This chest is empty.")
+		_refresh_hud()
+		return false
+	chest.open = true
+	player.bump(dir)
+	var loot := Overworld.chest_loot(chest.kind, ow_strength)
+	var got := []
+	if loot.coins > 0:
+		player.coins += loot.coins
+		stats.coins += loot.coins
+		got.append(Stats.count(loot.coins, "coin"))
+	for m in Builds.TIERS:
+		if loot.materials.get(m, 0) > 0:
+			carried[m] = carried.get(m, 0) + loot.materials[m]
+			got.append(Builds.amount(m, loot.materials[m]))
+	for s in loot.seeds:
+		carried_seeds[s] = carried_seeds.get(s, 0) + loot.seeds[s]
+		got.append(Farm.amount(Farm.SEEDS, s, loot.seeds[s]))
+	for f in loot.food:
+		food[f] += loot.food[f]
+		got.append(Farm.amount(Farm.FOODS, f, loot.food[f]))
+	if loot.card:
+		free_picks += 1  # picked once this turn is over (see _check_level_up)
+		got.append("a card to pick")
+	stats.chests += 1
+	player.popup("+%s" % Stats.count(loot.coins, "coin") if loot.coins > 0 else "Treasure!", GOLD)
+	_log("You open %s: %s." % [Overworld.chest_place(chest.kind), _listed(got)])
+	if not _carry_hint and (not loot.materials.is_empty() or not loot.seeds.is_empty()):
+		_carry_hint = true
+		_log(_carry_note())
+	_repaint(c)
+	queue_redraw()
+	return true
+
+
+## The Cow in this region's arena is beaten: the portal home opens in the
+## middle of the arena (or the open tile nearest it), and goes on the minimap.
+func _open_arena_portal() -> void:
+	var middle := arena.get_center()
+	var best := NOWHERE
+	for c in floor_cells:
+		if arena.has_point(c) and (best == NOWHERE or _dist(c, middle) < _dist(best, middle)):
+			best = c
+	if best == NOWHERE:
+		return
+	stairs = best
+	seen_cells[stairs] = true
+	_repaint(stairs)
+	_log("The Cow is beaten! A portal home opens in the middle of the arena.")
+	queue_redraw()
+	_minimap.queue_redraw()
+
+
+## The portal home, in the overworld: back to your base with everything, like
+## a light hook. What you carry is yours to build and plant with now, your
+## food goes back in the larder, and the portal in your base leads where it
+## did (down to depth 1, or back to your run in the dungeon). Your run is
+## saved in your base once this step's turn is over.
+func _portal_home() -> void:
+	region = 0
+	player.poison_turns = 0  # it wears off on the way
+	player.queue_redraw()
+	var bag := food.duplicate()
+	_new_floor()
+	for id in bag:  # back home with you (the base had none: you took it all out)
+		food[id] += bag[id]
+	var brought := _carried_text()
+	_bring_home()
+	_save_base()
+	last_step = Vector2i.ZERO
+	_save_stats()
+	_log("The portal takes you home%s." % (" with " + brought if brought != "" else ""))
+	if return_depth > 0:
+		_log("Walk into the portal to go back down to depth %d." % return_depth)
+	_tell_farmer()
+	_save_due = true
+
+
+## What you carried home goes into your base: materials, wood and seeds.
+func _bring_home() -> void:
+	for m in carried:
+		_add_material(m, carried[m])
+	for s in carried_seeds:
+		if seeds.has(s):
+			seeds[s] += carried_seeds[s]
+	carried.clear()
+	carried_seeds.clear()
+
+
+## "3 stone, 1 steel and 2 wheat seeds": what you're carrying home.
+func _carried_text() -> String:
+	var parts := []
+	for m in Builds.TIERS:
+		if carried.get(m, 0) > 0:
+			parts.append(Builds.amount(m, carried[m]))
+	for s in Farm.SEEDS:
+		if carried_seeds.get(s, 0) > 0:
+			parts.append(Farm.amount(Farm.SEEDS, s, carried_seeds[s]))
+	return _listed(parts)
+
+
+## "a", "a and b", "a, b and c".
+func _listed(parts: Array) -> String:
+	if parts.size() <= 1:
+		return "".join(parts)
+	return ", ".join(parts.slice(0, -1)) + " and " + parts.back()
+
+
 # --- Break Wall ------------------------------------------------------------------
 
 ## After the Break Wall key, the next key picks the wall: a move key smashes
@@ -2017,6 +2489,11 @@ func _aim_break_wall(key: int) -> bool:
 		floor_cells[cell] = true
 		built.erase(cell)  # in the base: what it was made of is lost
 		wall_damage.erase(cell)
+		if in_overworld():  # the ground there is what's round it
+			ow_walls.erase(cell)
+			var ground := Overworld.ground_around(cell, floor_cells, ow_ground)
+			if ground != ".":
+				ow_ground[cell] = ground
 		_cell_changed(cell)
 		player.bump(dir)
 		_rubble(cell)
@@ -2034,10 +2511,12 @@ func _aim_break_wall(key: int) -> bool:
 ## Every wall can break except the map's outer wall, so you can't leave the
 ## map. In the base, any wall or barricade on land you own can break (and
 ## what it was made of is lost), but trees, rocks, ore, water and campfires
-## can't.
+## can't. In the overworld, any wall can.
 func _can_break(cell: Vector2i) -> bool:
 	if in_base():
 		return Base.tile(cell, land) != "" and not base_props.has(cell)
+	if in_overworld():  # the overworld's walls, not its trees, rocks, water, tents, graves or chests
+		return ow_walls.has(cell)
 	return cell.x > 0 and cell.y > 0 and cell.x < map_w - 1 and cell.y < map_h - 1
 
 
@@ -2298,7 +2777,10 @@ func _gather(cell: Vector2i, dir: Vector2i) -> void:
 	base_props.erase(cell)
 	floor_cells[cell] = true
 	_cell_changed(cell)
-	_add_material(m, n)
+	if in_overworld():
+		carried[m] = carried.get(m, 0) + n  # yours once the portal takes you home
+	else:
+		_add_material(m, n)
 	if prop == "tree":
 		stats.trees += 1
 	player.bump(dir)
@@ -2306,7 +2788,12 @@ func _gather(cell: Vector2i, dir: Vector2i) -> void:
 	_rubble(cell, Color(0.5, 0.33, 0.18) if m == "wood" else Builds.COLORS[m])
 	var done := {tree = "You chop down the tree.", rock = "You break the rock.", ore = "You mine the ore."}
 	_log("%s +%s." % [done[prop], Builds.amount(m, n)])
-	_land_changed()
+	if in_overworld():
+		if not _carry_hint:
+			_carry_hint = true
+			_log(_carry_note())
+	else:
+		_land_changed()
 	queue_redraw()
 
 
@@ -2315,6 +2802,8 @@ func _gather(cell: Vector2i, dir: Vector2i) -> void:
 ## and the enemies on your land. `leaving` is for going down the portal: you
 ## take your food with you, and the farmer goes home.
 func _save_base(leaving := false) -> void:
+	if not in_base():
+		return  # only your base is saved in the base save
 	var base := {land = land, floor_cells = floor_cells, props = base_props, built = built, spawn = spawn_point,
 		portal = stairs, wood = wood, materials = materials, enemies = _enemy_saves(), planted = planted,
 		seeds = seeds, crops = crops, food = Farm.none(Farm.FOODS) if leaving else food,
@@ -2559,11 +3048,13 @@ func _wall_name(c: Vector2i) -> String:
 
 
 ## Enemies' paths after `c` changed (built on, taken down, broken, a tree
-## chopped...), and raiders' too in a raid.
+## chopped...), and raiders' too in a raid. In the overworld, the minimap too.
 func _cell_changed(c: Vector2i) -> void:
 	astar.set_point_solid(c, _blocks_enemies(c))
 	if raid_wave > 0:
 		_set_raid_cell(c)
+	if in_overworld():
+		_repaint(c)
 
 
 ## Raiders' pathfinding for this raid: your land and the ring of tiles just
@@ -2610,9 +3101,10 @@ func _open_campfire() -> void:
 	_campfire_ui.open(player, stats, _run_summary(), wood, _land_summary())
 
 
-## This run so far, for Stories. A run starts when you first go down the portal.
+## This run so far, for Stories. A run starts when you first go down the
+## portal, or out into the overworld.
 func _run_summary() -> Dictionary:
-	return {started = run_depth > 0, level = player.level, depth = run_depth, kills = run_kills, turns = turn, coins = player.coins}
+	return {started = run_started(), level = player.level, depth = run_depth, regions = run_regions, kills = run_kills, turns = turn, coins = player.coins}
 
 
 ## Cards burned at the campfire: they're taken away (undoing what they did),
@@ -3028,6 +3520,9 @@ func _on_enemy_died(e) -> void:
 				_wave_beaten()
 		elif Base.PLOT_NAMES.has(e.plot) and not enemies.any(func(o): return o.plot == e.plot):
 			_log("The land to the %s is safe now." % Base.PLOT_NAMES[e.plot])
+	elif in_overworld():
+		if e.has_method("boss_turn") and arena.has_area() and stairs == NOWHERE:
+			_open_arena_portal()
 	elif enemies.is_empty():
 		_floor_cleared()
 
@@ -3045,17 +3540,21 @@ func _on_player_died(_p) -> void:
 	if player.coins > 0:
 		_log("You lost your %d coin%s." % [player.coins, "s" if player.coins > 1 else ""])
 		player.coins = 0
-	if not carried.is_empty():
-		_log("You lost the %s you were carrying." % Builds.list(carried))
+	if not carried.is_empty() or not carried_seeds.is_empty():
+		_log("You lost the %s you were carrying." % _carried_text())
 		carried.clear()
+		carried_seeds.clear()
+	free_picks = 0
 	if not in_base() and Farm.total(food) > 0:  # what's left at home stays there
 		_log("You lost the %s you were carrying." % Farm.list(Farm.FOODS, food))
 		food = Farm.none(Farm.FOODS)
 	var where := "on depth %d" % depth
 	if in_base():
 		where = "in a raid on your base" if raid_wave > 0 else "in your base"
+	elif in_overworld():
+		where = "in region %d of the overworld" % region
 	_log("You died %s at level %d. Press R to go back to your base, or Esc for the menu." % [where, player.level])
-	stats.last = {depth = depth, level = player.level, kills = run_kills, turns = turn, by = _hurt_by}
+	stats.last = {depth = depth, region = region, level = player.level, kills = run_kills, turns = turn, by = _hurt_by}
 	_save_stats()
 	RunSave.clear()  # the run is over, so Play starts a new one
 
@@ -3082,9 +3581,14 @@ func _run_save() -> Dictionary:
 			run.raid.raiders = enemies.filter(func(e): return e.raider and e.is_alive()).map(_enemy_save)
 	else:
 		run.food = food
-		run.floor = _vars(FLOOR_VARS)
-		run.floor.tiles = RunSave.to_rows(floor_cells, map_rect())
-		run.floor.seen = RunSave.to_rows(seen_cells, map_rect(), "1", "0")
+		if in_overworld():
+			run.overworld = _vars(OVERWORLD_VARS)
+			run.overworld.rows = _region_rows()
+			run.overworld.seen = RunSave.to_rows(seen_cells, map_rect(), "1", "0")
+		else:
+			run.floor = _vars(FLOOR_VARS)
+			run.floor.tiles = RunSave.to_rows(floor_cells, map_rect())
+			run.floor.seen = RunSave.to_rows(seen_cells, map_rect(), "1", "0")
 		run.enemies = enemies.filter(func(e): return e.is_alive()).map(_enemy_save)
 	return run
 
@@ -3105,8 +3609,9 @@ func _enemy_save(e) -> Dictionary:
 
 ## Carries on with a saved run (see run_save.gd): you just as you were, where
 ## you were. In the dungeon, the floor is back as it was, or if its save is
-## broken, you're on a new floor at the same depth. In your base, the base is
-## built from its own save, and a raid that was on carries on.
+## broken, you're on a new floor at the same depth (in the overworld, the same
+## for its region). In your base, the base is built from its own save, and a
+## raid that was on carries on.
 func _resume(run: Dictionary) -> void:
 	RunSave.set_vars(self, run.main, RUN_VARS)
 	RunSave.set_vars(player, run.player)
@@ -3116,19 +3621,28 @@ func _resume(run: Dictionary) -> void:
 		for id in food:
 			if typeof(saved_food) == TYPE_DICTIONARY and typeof(saved_food.get(id)) == TYPE_INT:
 				food[id] = maxi(0, saved_food[id])
-	var loaded := not in_base() and _load_floor(run.floor, run.get("enemies", []))
+	var loaded := false
+	if in_overworld():
+		loaded = _load_region(run.get("overworld"), run.get("enemies", []))
+	elif not in_base():
+		loaded = _load_floor(run.floor, run.get("enemies", []))
 	if not loaded:
-		_new_floor()  # your base, built from its own save, or a new floor at this depth
+		_new_floor()  # your base, built from its own save, or a new floor at this depth (or region)
 	if in_base():
 		if _can_land(cell):
 			player.place(cell)
 		_resume_raid(run.get("raid"))
 	if in_base() or loaded:
 		_resume_ground(run.ground)
-	if not in_base() and enemies.is_empty() and stairs == NOWHERE:
+	if not in_base() and not in_overworld() and enemies.is_empty() and stairs == NOWHERE:
 		_floor_cleared()  # only if the save lost them: a cleared floor always has stairs
 	_show_floor()
-	var welcome := "Welcome back! Your run carries on %s." % ("in your base" if in_base() else "on depth %d" % depth)
+	var place := "on depth %d" % depth
+	if in_base():
+		place = "in your base"
+	elif in_overworld():
+		place = "in region %d of the overworld" % region
+	var welcome := "Welcome back! Your run carries on %s." % place
 	log_lines = log_lines.filter(func(line): return line != Keybinds.hint() and not line.begins_with("Welcome back!"))
 	_log(Keybinds.hint())
 	_log(welcome)
@@ -3477,7 +3991,9 @@ func _refresh_hud() -> void:
 			if c.id == id and c.type == "passive":
 				passive_txt.append("%s x%d" % [c.name, player.card_stacks[id]])
 	var where := "Depth %d%s   Turn %d" % [depth, " (big floor)" if is_big_floor() else "", turn]
-	if in_base():
+	if in_overworld():
+		where = "Overworld region %d   Turn %d" % [region, turn]
+	elif in_base():
 		where = "Your base   Wood %d" % wood
 		for m in Builds.MATERIALS:
 			if materials[m] > 0:
@@ -3498,6 +4014,11 @@ func _refresh_hud() -> void:
 			foes += ", heat %d" % raid_heat
 		if enemies.size() > raiders:
 			foes += "   Enemies %d" % (enemies.size() - raiders)  # on your land
+	elif in_overworld():
+		var boss = _boss()
+		foes = "   Enemies %d" % enemies.size()
+		if boss and boss.visible:  # the arena's Cow, while you can see it
+			foes += "   %s %d/%d" % [boss.display_name, boss.hp, boss.max_hp]
 	else:
 		var boss = _boss()
 		# A boss on its own shows its HP. Boss Madness can bring more, or other enemies along.
@@ -3505,7 +4026,7 @@ func _refresh_hud() -> void:
 	_hud.text = "%s   HP %d/%d   ATK %d   Lv %d   XP %d/%d%s%s\nWeapon: %s   Skills: %s\n%sPassives: %s%s\n%s" % [
 		where, player.hp, player.max_hp, player.attack, player.level, player.xp, player.xp_to_next, foes,
 		("   POISONED (%d)" % player.poison_turns if player.poison_turns > 0 else "") + ("   STONE SKIN" if player.shield_turns > 0 else "")
-			+ ("   Carrying %s" % Builds.list(carried) if not carried.is_empty() else ""),
+			+ ("   Carrying %s" % _carried_text() if not carried.is_empty() or not carried_seeds.is_empty() else ""),
 		player.weapon.get("name", "fists"),
 		"  ".join(skill_txt) if skill_txt else "none",
 		food_txt,

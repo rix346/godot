@@ -4,10 +4,11 @@ extends RefCounted
 
 const SAVE_PATH := "user://dungeons_to_the_bottom_stats.json"  # every itch.io browser game shares one storage, so the name has to be unique
 ## Everything that's counted, and what it starts at. The best_ ones keep the
-## best of any run. `last` is how the last run ended: {depth, level, kills, turns, by}.
+## best of any run. `last` is how the last run ended: {depth, region, level,
+## kills, turns, by} (region is the overworld's, 0 if it ended elsewhere).
 const START := {
 	runs = 0, kills = 0, bosses = 0, raids = 0, coins = 0, wishes = 0, trees = 0, burned = 0,
-	best_depth = 0, best_level = 1, best_kills = 0, best_turns = 0, last = {},
+	regions = 0, chests = 0, best_depth = 0, best_level = 1, best_kills = 0, best_turns = 0, last = {},
 }
 
 static var save_path := SAVE_PATH  # the tests use their own file
@@ -38,6 +39,7 @@ static func _read_last(v: Dictionary) -> Dictionary:
 		if typeof(v.get(key)) not in [TYPE_INT, TYPE_FLOAT]:
 			return {}
 		last[key] = maxi(0, int(v[key]))
+	last.region = maxi(0, int(v.region)) if typeof(v.get("region")) in [TYPE_INT, TYPE_FLOAT] else 0
 	last.by = str(v.get("by", ""))
 	return last
 
@@ -60,12 +62,15 @@ static func killer(by: String) -> String:
 
 
 ## The last run in one line, like "Died on depth 7 at level 9, killed by a
-## Knight." Empty before your first death. Depth 0 is your base.
+## Knight." Empty before your first death. Depth 0 is your base, unless
+## you were out in the overworld.
 static func last_run(stats: Dictionary) -> String:
 	var last: Dictionary = stats.last
 	if last.is_empty():
 		return ""
 	var where := "in your base" if last.depth == 0 else "on depth %d" % last.depth
+	if last.get("region", 0) > 0:
+		where = "in the overworld"
 	var text := "Died %s at level %d" % [where, last.level]
 	if last.by != "":
 		text += ", killed by %s" % killer(last.by)
