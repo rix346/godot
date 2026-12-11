@@ -41,9 +41,11 @@ func _ready() -> void:
 	hide()
 
 
-func show_choices(player, cards: Array) -> void:
+## Shows `cards` to pick from, under `title` (by default, the level you
+## just reached).
+func show_choices(player, cards: Array, title := "") -> void:
 	_cards = cards
-	_title.text = "Level %d! Pick a card" % (player.level - player.pending_levels + 1)
+	_title.text = title if title != "" else "Level %d! Pick a card" % (player.level - player.pending_levels + 1)
 	for child in _row.get_children():
 		child.queue_free()
 	for i in cards.size():

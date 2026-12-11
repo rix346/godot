@@ -13,8 +13,10 @@ extends SceneTree
 # (its trees, rocks, ore, water and enemies), building (every kind and
 # material on the build bar, and the materials enemies drop and you carry
 # home), raids (the totem, the waves, raiders breaking walls, rewards) and
-# the newer commons and rares (Scavenger to Bear Trap), farming, and saving
-# your run (carrying on from it on a floor, in your base and in a raid), and
+# the newer commons and rares (Scavenger to Bear Trap), farming, saving
+# your run (carrying on from it on a floor, in your base and in a raid) and
+# the overworld (its regions, heading out from your land, chests, travelling
+# on, the Cow's arena, the portal home, saving and dying out there), and
 # prints FAIL for anything that's broken.
 const Base := preload("res://scripts/base.gd")
 const Builds := preload("res://scripts/builds.gd")
@@ -32,6 +34,7 @@ const Raids := preload("res://scripts/raids.gd")
 const Farm := preload("res://scripts/farm.gd")
 const RunSave := preload("res://scripts/run_save.gd")
 const SaveCode := preload("res://scripts/save_code.gd")
+const Overworld := preload("res://scripts/overworld.gd")
 const ARROW_KEYS := {Vector2i.UP: KEY_UP, Vector2i.DOWN: KEY_DOWN, Vector2i.LEFT: KEY_LEFT, Vector2i.RIGHT: KEY_RIGHT}
 
 var failures := 0
@@ -119,6 +122,8 @@ func _initialize():
 	check_more_cards(main)
 	check_farming(main)
 	check_run_save(main)
+	check_overworld_maps()
+	check_overworld(main)
 
 	main.depth = 3
 	main._new_floor()
@@ -1723,6 +1728,8 @@ func check_campfire_rules(main) -> void:
 	var stats: Dictionary = main.stats
 	main.depth = 0
 	main.return_depth = 0
+	main.run_depth = 0  # a run that hasn't started yet
+	main.run_regions = 0
 	main._new_floor()
 	var runs: int = stats.runs
 	main._descend()
@@ -3573,3 +3580,435 @@ func check_farming(main) -> void:
 	player.max_hp = max_hp
 	player.hp = max_hp
 	player.xp_to_next = xp_to_next
+
+
+## A free tile next to `cell` (up, down, left or right) to stand on: open
+## ground with no enemy on it, and not the stairs. NOWHERE if there's none.
+func beside(main, cell: Vector2i) -> Vector2i:
+	for d in main.DIRS:
+		var n: Vector2i = cell + d
+		if main.floor_cells.has(n) and main._enemy_at(n) == null and n != main.stairs:
+			return n
+	return main.NOWHERE
+
+
+## True if two colours are the same, as far as a minimap pixel can tell.
+func same_color(a: Color, b: Color) -> bool:
+	return absf(a.r - b.r) < 0.01 and absf(a.g - b.g) < 0.01 and absf(a.b - b.b) < 0.01 and absf(a.a - b.a) < 0.01
+
+
+## Regions of the overworld, made for arrivals on every side and in the
+## corners, with and without an arena: the right size, open ground where you
+## arrive, nothing cut off, structures with their guards and chests, packs
+## of enemies, paths, trees, rocks, ore and ponds, and either the Cow's arena
+## or a portal home far off in the open. Then where you arrive from the map
+## next to it, and what's in each kind of chest.
+func check_overworld_maps() -> void:
+	var size: Vector2i = Overworld.SIZE
+	var region := Rect2i(Vector2i.ZERO, size)
+	var arrivals := [Vector2i(0, 40), Vector2i(size.x - 1, 12), Vector2i(60, 0), Vector2i(9, size.y - 1),
+		Vector2i(0, 0), Vector2i(size.x - 1, size.y - 1), Vector2i(size.x - 1, 36), Vector2i(0, size.y - 1)]
+	var any_water := false
+	var last_rows := []
+	for i in arrivals.size():
+		var arrive: Vector2i = arrivals[i]
+		var with_arena := i % 2 == 0
+		var world := Overworld.generate(arrive, with_arena)
+		var rows: Array = world.rows
+		last_rows = rows
+		var map := Overworld.read(rows)
+		check(not map.is_empty(), "a region is %s tiles of ground, walls and things standing on it" % size)
+		if map.is_empty():
+			continue
+		var count := {}
+		for row in rows:
+			for ch in row:
+				count[ch] = count.get(ch, 0) + 1
+		var clear := true
+		for y in range(-Overworld.CLEAR, Overworld.CLEAR + 1):
+			for x in range(-Overworld.CLEAR, Overworld.CLEAR + 1):
+				var c := arrive + Vector2i(x, y)
+				if region.has_point(c) and not map.floor.has(c):
+					clear = false
+		check(clear, "open ground all round where you arrive (%s)" % arrive)
+		var grid := rows.map(func(r): return Array(r.split("")))
+		check(Overworld._all_connected(grid, arrive), "you can reach all the ground from where you arrive at %s (clearing trees, rocks and ore on the way)" % arrive)
+
+		# Structures: off the edges, apart, away from you, one of each at least.
+		var sites: Array = world.sites
+		var normal := sites.filter(func(s): return s.kind != "arena")
+		check(normal.size() >= Overworld.SITE_COUNT.x and normal.size() <= Overworld.SITE_COUNT.y, "%d to %d structures in a region (%d)" % [Overworld.SITE_COUNT.x, Overworld.SITE_COUNT.y, normal.size()])
+		check(Overworld.KINDS.all(func(k): return normal.any(func(s): return s.kind == k)), "a ruined tower, a bandit camp, a crypt and an overgrown farm at least (%s)" % [normal.map(func(s): return s.kind)])
+		var inner := region.grow(-Overworld.EDGE)
+		var placed := true
+		for a in sites:
+			var far := Overworld.ARENA_FROM if a.kind == "arena" else Overworld.SITE_FROM
+			if not inner.encloses(a.rect) or Overworld._dist(arrive, arrive.clamp(a.rect.position, a.rect.end - Vector2i.ONE)) < far:
+				placed = false
+			for b in sites:
+				if a != b and a.rect.grow(Overworld.GAP).intersects(b.rect):
+					placed = false
+		check(placed, "structures stay off the edges of the map, apart, and away from where you arrive")
+		check(normal.all(func(s): return map.walls.values().has(Overworld.SITES[s.kind].wall)), "with their own walls")
+
+		# A chest at the heart of each, and a few in the open.
+		var chests: Dictionary = world.chests
+		var hearts := true
+		for s in normal:
+			var inside: Array = chests.keys().filter(func(c): return s.rect.has_point(c))
+			if inside.size() != 1 or chests[inside[0]].kind != s.kind or rows[inside[0].y][inside[0].x] != Overworld.CHEST:
+				hearts = false
+		check(hearts, "every structure has one chest inside")
+		var wild: Array = chests.keys().filter(func(c): return chests[c].kind == "wild")
+		check(wild.size() >= 1 and wild.size() <= Overworld.WILD_CHESTS and wild.all(func(c): return Overworld._dist(c, arrive) >= Overworld.CHEST_FROM), "and a few lie out in the open (%d)" % wild.size())
+		check(chests.values().all(func(ch): return not ch.open) and map.chests.size() == chests.size(), "they're all shut")
+
+		# Guards in the structures, packs in the open, no two on one tile.
+		var guards: Array = world.guards
+		var guarded := guards.all(func(g): return map.floor.has(g.cell) and normal.any(func(s): return s.kind == g.kind and s.rect.has_point(g.cell)))
+		var crypt_elite := normal.filter(func(s): return s.kind == "crypt").all(func(s): return guards.any(func(g): return g.elite and s.rect.has_point(g.cell)))
+		check(guarded and guards.size() >= normal.size() * 3 and crypt_elite, "guards stand inside every structure, with an elite in each crypt (%d)" % guards.size())
+		var packs: Array = world.packs
+		var roaming := packs.all(func(p): return p.size() >= 1 and p.size() <= Overworld.PACK_SIZE.y and p.all(func(c): return map.floor.has(c)) and Overworld._dist(p[0], arrive) >= Overworld.PACK_FROM)
+		check(packs.size() >= Overworld.PACKS / 2 and roaming, "packs of enemies roam the open, away from where you arrive (%d)" % packs.size())
+		var cells := guards.map(func(g): return g.cell)
+		for p in packs:
+			cells.append_array(p)
+		if world.boss != Overworld.NOWHERE:
+			cells.append(world.boss)
+		var one_each := {}
+		for c in cells:
+			one_each[c] = true
+		check(one_each.size() == cells.size() and not one_each.has(arrive), "no two enemies on one tile, and none where you arrive")
+
+		# The way home.
+		if with_arena:
+			check(world.arena.has_area() and world.arena.has_point(world.boss) and map.floor.has(world.boss) and world.portal == Overworld.NOWHERE, "with an arena, the Cow waits in it, and there's no portal until it's beaten")
+		else:
+			check(not world.arena.has_area() and world.boss == Overworld.NOWHERE and map.floor.has(world.portal) and Overworld._dist(world.portal, arrive) >= Overworld.PORTAL_FROM, "without one, a portal home stands far off in the open (%d steps)" % Overworld._dist(world.portal, arrive))
+
+		# Paths, and things to gather.
+		var paths := 0
+		for y in size.y:
+			for x in size.x:
+				if rows[y][x] == ":" and not sites.any(func(s): return s.rect.has_point(Vector2i(x, y))):
+					paths += 1
+		check(paths > 0, "dirt paths lead between the structures")
+		check(count.get("T", 0) >= 500 and count.get("R", 0) >= Overworld.ROCKS / 2 and count.get("I", 0) >= Overworld.ORE_VEINS, "trees, rocks and ore to gather (%s)" % [count])
+		any_water = any_water or count.get("~", 0) > 0
+	check(any_water, "and ponds")
+	check(Overworld.read(["..."]).is_empty() and Overworld.read("rows").is_empty(), "a map of the wrong size doesn't read")
+	var odd := last_rows.duplicate()
+	odd[5] = "?" + odd[5].substr(1)
+	check(Overworld.read(odd).is_empty(), "nor one with an odd tile")
+
+	# Where you arrive.
+	var land: Rect2i = Base.all_land()
+	check(land == Rect2i(-Base.PLOT, Base.PLOT * 3), "all your land is the 9 plots (%s)" % land)
+	check(Overworld.arrival(Vector2i(land.end.x - 1, land.position.y), Vector2i.RIGHT, land) == Vector2i.ZERO, "off the top of your land's east edge, you arrive at the top of a region's west edge")
+	check(Overworld.arrival(Vector2i(land.position.x, land.end.y - 1), Vector2i.LEFT, land) == Vector2i(size.x - 1, size.y - 1), "off the bottom of its west edge, at the bottom of the east edge")
+	check(Overworld.arrival(Vector2i(land.position.x + land.size.x / 2, land.end.y - 1), Vector2i.DOWN, land) == Vector2i(size.x / 2, 0), "off the middle of its south edge, in the middle of the north edge")
+	check(Overworld.arrival(Vector2i(size.x - 1, 20), Vector2i.RIGHT, region) == Vector2i(0, 20) and Overworld.arrival(Vector2i(30, 0), Vector2i.UP, region) == Vector2i(30, size.y - 1), "off a region's edge, on the far side of the next one, just as far along")
+	check(Overworld.arrival(Vector2i(size.x - 1, size.y - 1), Vector2i.DOWN, region) == Vector2i(size.x - 1, 0), "and from a corner, in the corner next to it")
+
+	# What's in the chests, in a region as strong as depth 7.
+	var s := 7
+	var tower := Overworld.chest_loot("tower", s)
+	check(tower.coins == 4 + s and tower.card and tower.materials.is_empty(), "a ruined tower's chest: coins and a card to pick (%s)" % [tower])
+	var camp := Overworld.chest_loot("camp", s)
+	check(camp.coins == 3 + s / 2 and camp.materials.steel == 2 + s / 4 and camp.materials.stone in [2, 3, 4] and not camp.card, "a bandit camp's: coins, steel and stone (%s)" % [camp])
+	var crypt := Overworld.chest_loot("crypt", s)
+	check(crypt.coins == 3 + s / 2 and crypt.materials == {obsidian = 1 + s / 6}, "a crypt's: coins and obsidian (%s)" % [crypt])
+	var farm := Overworld.chest_loot("farm", s)
+	check(farm.coins in [1, 2, 3] and farm.seeds.size() == 2 and farm.seeds.values().all(func(n): return n in [2, 3]) and farm.seeds.keys().all(func(k): return Farm.SEEDS.has(k)) \
+		and farm.food.size() == 1 and Farm.FOODS.has(farm.food.keys()[0]) and farm.food.values()[0] in [1, 2], "an overgrown farm's: a few coins, two kinds of seeds and some food (%s)" % [farm])
+	var open := Overworld.chest_loot("wild", s)
+	check(open.coins >= 2 + s / 3 and open.coins <= 4 + s / 3 and open.materials.wood in [3, 4, 5, 6] and open.materials.size() <= 2, "one in the open: coins, wood and maybe what enemies drop (%s)" % [open])
+	check(Overworld.chest_place("crypt") == "the chest in the crypt" and Overworld.chest_place("wild") == "a chest lying in the open", "the log names where a chest stands")
+
+
+## The overworld in play. Walking off the edge of land you bought asks
+## first, then starts a run out there (not in a raid); its enemies are as
+## strong as your level; trees and chests give what you carry home; a ruined
+## tower's chest gives a card to pick; walking off a region's edge goes on to
+## a tougher one, without healing; beating the Cow in its arena opens the
+## portal home; the portal takes you home with everything, and the portal in
+## your base carries the run on. Your base isn't saved while you're out.
+## Saving and carrying on out there, and dying there.
+func check_overworld(main) -> void:
+	var player = main.player
+	var stats: Dictionary = main.stats
+	var ui = main._campfire_ui
+	var east := Vector2i(1, 0)
+	var chance: float = main.arena_chance
+	var xp_to_next: int = player.xp_to_next
+	var night_vision: bool = player.night_vision
+	DirAccess.remove_absolute(main.base_save_path)
+	RunSave.clear()
+	main.state = main.State.PLAYER_TURN
+	main.wishes = {}
+	main.carried = {}
+	main.carried_seeds = {}
+	main.free_picks = 0
+	main.depth = 0
+	main.region = 0
+	main.return_depth = 0
+	main.run_depth = 0
+	main.run_regions = 0
+	player.level = 3
+	player.xp_to_next = 100000  # no level-ups in the way
+	player.max_hp = 40
+	player.hp = 40
+	player.revives = 0
+	player.poison_turns = 0
+	player.night_vision = false
+	main._new_floor()
+	main.wood = 100
+	main._on_land_bought(east)
+	clear_enemies(main)
+	main.food = Farm.none(Farm.FOODS)
+	main.food.bread = 2
+	main._save_base()
+	var edge := Vector2i(Base.plot_rect(east).end.x - 1, 9)
+	main.base_props.erase(edge)  # open ground on the outer edge of your land
+	main.floor_cells[edge] = true
+	main.astar.set_point_solid(edge, false)
+	player.place(edge)
+
+	# Not during a raid.
+	main.raid_wave = 1
+	press(main, KEY_RIGHT)
+	press(main, KEY_RIGHT)
+	check(main.in_base() and player.grid_pos == edge and main.log_lines.back() == "You can't leave your land during a raid.", "you can't leave your land during a raid (%s)" % main.log_lines.back())
+	main.raid_wave = 0
+
+	# Walking off your land asks first.
+	var turn: int = main.turn
+	press(main, KEY_RIGHT)
+	check(main.in_base() and player.grid_pos == edge and main.turn == turn, "walking off the edge of your land asks first, and no turn passes")
+	check(main.log_lines.back() == "The overworld lies beyond your land: wild and dangerous. Walk that way again to head out. Only a portal brings you home.", "it says what's out there (%s)" % main.log_lines.back())
+	press(main, KEY_SPACE)
+	press(main, KEY_RIGHT)
+	check(main.in_base() and main.log_lines.back().begins_with("The overworld lies beyond your land"), "after doing something else, it asks again")
+
+	# Then out you go.
+	var runs: int = stats.runs
+	var regions: int = stats.regions
+	press(main, KEY_RIGHT)
+	var arrive: Vector2i = Overworld.arrival(edge, Vector2i.RIGHT, Base.all_land())
+	check(main.in_overworld() and not main.in_base() and main.region == 1 and main.depth == 0, "walking that way again takes you out into the overworld")
+	check(main.map_rect() == Rect2i(Vector2i.ZERO, Overworld.SIZE) and player.grid_pos == arrive and arrive.x == 0 and main.floor_cells.has(arrive), "you arrive on the west edge of a region, as far down it as you were on your land (%s)" % arrive)
+	check(main.turn == 1 and stats.runs == runs + 1 and main.run_started() and main.run_regions == 1 and stats.regions == regions + 1, "it starts a run (turn %d), and the region counts" % main.turn)
+	var foes: Array = main.enemies.filter(func(e): return not e.has_method("boss_turn"))
+	check(main.ow_strength == player.level and foes.size() > 20 and foes.all(func(e): return e.stat_depth == player.level), "%d enemies, as strong as on depth %d, your level" % [foes.size(), player.level])
+	check(not main.chests.is_empty() and main.is_big_floor() and main._minimap.visible, "chests, a camera that follows you and a minimap")
+	var far := Vector2i(Overworld.SIZE.x - 1, arrive.y)
+	check(main._ow_map.get_pixelv(arrive).a > 0 and main._ow_map.get_pixelv(far).a == 0.0, "the minimap shows what you've seen, and not the rest")
+	var saved: Dictionary = Base.load_changes(main.base_save_path)
+	check(saved.away and Farm.total(saved.food) == 0 and main.food.bread == 2, "your base is saved as you left it, and your food goes with you")
+	check(hud_top(main).contains("Overworld region 1"), "the bar says where you are (%s)" % hud_top(main))
+	check(main.log_lines.has("You head out into the overworld. Its enemies are as strong as on depth %d." % player.level) and main.log_lines.has("Walk off any edge of the map to travel on to a new region."), "the log says what's out here (%s)" % [main.log_lines.slice(-4)])
+	check(main.log_lines.has("The Cow waits in an arena out here. Beat it, and a portal home opens there.") == main.arena.has_area(), "and whether the Cow's arena or a portal leads home")
+
+	# Your base isn't saved out here.
+	var base_text := FileAccess.get_file_as_string(main.base_save_path)
+	clear_enemies(main)  # the rest is easier without them
+	press(main, KEY_SPACE)
+	main._save_base()
+	check(FileAccess.get_file_as_string(main.base_save_path) == base_text, "your base isn't saved while you're out")
+
+	# Chopping a tree: you carry the wood home.
+	var tree: Vector2i = main.NOWHERE
+	for c in main.base_props:
+		if tree == main.NOWHERE and main.base_props[c] == "tree" and beside(main, c) != main.NOWHERE:
+			tree = c
+	var stand := beside(main, tree)
+	player.place(stand)
+	var wood_home: int = main.wood
+	var chop: int = Base.YIELDS.tree[1] + Cards.LUMBERJACK * player.stacks("lumberjack")
+	press(main, ARROW_KEYS[tree - stand])
+	check(main.carried.get("wood", 0) == chop and main.wood == wood_home and main.floor_cells.has(tree) and not main.base_props.has(tree), "chopping a tree out here: you carry its wood home (%s)" % [main.carried])
+	check(FileAccess.get_file_as_string(main.base_save_path) == base_text, "and your base isn't saved")
+
+	# Chests.
+	var chest: Vector2i = main.NOWHERE
+	for c in main.chests:
+		if chest == main.NOWHERE and beside(main, c) != main.NOWHERE:
+			chest = c
+	var at := beside(main, chest)
+	var key: int = ARROW_KEYS[chest - at]
+	player.place(at)
+	var s: int = main.ow_strength
+	main.chests[chest] = {kind = "camp", open = false}
+	var coins: int = player.coins
+	var opened: int = stats.chests
+	turn = main.turn
+	press(main, key)
+	check(main.chests[chest].open and main.turn == turn + 1 and player.grid_pos == at, "walking into a chest opens it, and takes a turn")
+	check(player.coins == coins + 3 + s / 2 and main.carried.get("steel", 0) == 2 + s / 4 and main.carried.get("stone", 0) in [2, 3, 4] and stats.chests == opened + 1, "a bandit camp's chest: coins, and steel and stone to carry home (%s)" % [main.carried])
+	check(main.log_lines.any(func(line): return line.begins_with("You open the chest in the bandit camp: %d coins, " % (3 + s / 2))), "the log says what was in it (%s)" % [main.log_lines.slice(-2)])
+	check(not main.seen_cells.has(chest) or not same_color(main._ow_map.get_pixelv(chest), Overworld.COLORS[Overworld.CHEST]), "an open chest isn't gold on the minimap")
+	turn = main.turn
+	press(main, key)
+	check(main.turn == turn and main.log_lines.back() == "This chest is empty.", "an open chest is empty, and no turn passes")
+	main.chests[chest] = {kind = "tower", open = false}
+	var cards: int = player.card_stacks.values().reduce(func(a, b): return a + b, 0)
+	coins = player.coins
+	press(main, key)
+	check(player.coins == coins + 4 + s and main.free_picks == 1 and main.state == main.State.LEVEL_UP and main._level_ui.visible and main._level_ui._title.text == "Treasure! Pick a card", "a ruined tower's chest: coins and a card to pick (%s)" % main._level_ui._title.text)
+	main._level_ui._pick(0)
+	check(main.free_picks == 0 and main.state == main.State.PLAYER_TURN and player.card_stacks.values().reduce(func(a, b): return a + b, 0) == cards + 1, "you pick one, and play on")
+	main.chests[chest] = {kind = "farm", open = false}
+	var food: int = Farm.total(main.food)
+	press(main, key)
+	var got: int = Farm.total(main.carried_seeds)
+	check(main.carried_seeds.size() == 2 and got >= 4 and got <= 6 and Farm.total(main.food) - food in [1, 2], "an overgrown farm's chest: seeds to carry home, and food for your bag (%s)" % [main.carried_seeds])
+	main.chests[chest] = {kind = "crypt", open = false}
+	press(main, key)
+	check(main.carried.get("obsidian", 0) == 1 + s / 6, "a crypt's chest: obsidian (%s)" % [main.carried])
+	main.chests[chest] = {kind = "wild", open = false}
+	var wood: int = main.carried.wood
+	press(main, key)
+	check(main.carried.wood - wood in [3, 4, 5, 6] and main.log_lines.any(func(line): return line.begins_with("You open a chest lying in the open: ")), "a chest in the open: wood, and maybe more (%s)" % [main.carried])
+
+	# Night Vision lights up the whole region.
+	player.night_vision = true
+	main._update_fov()
+	check(main.visible_cells.size() == Overworld.SIZE.x * Overworld.SIZE.y and main.seen_cells.size() == main.visible_cells.size(), "Night Vision lights up the whole region (%d tiles)" % main.visible_cells.size())
+	player.night_vision = false
+	main._update_fov()
+	check(main.visible_cells.size() < 1000, "and without it you see what's around you")
+	player.night_vision = true
+	main._update_fov()
+	check(main.visible_cells.size() == Overworld.SIZE.x * Overworld.SIZE.y, "lit again with it")
+	player.night_vision = false
+	main._update_fov()
+
+	# Walking off a region's edge: on to a new one, a depth tougher.
+	var out := Vector2i(Overworld.SIZE.x - 1, 20)
+	main.base_props.erase(out)
+	main.ow_walls.erase(out)
+	main.chests.erase(out)
+	main.floor_cells[out] = true
+	player.place(out)
+	player.hp = player.max_hp - 10
+	player.natural_counter = 0
+	player.regen_every = 0
+	var hp: int = player.hp
+	var carried: Dictionary = main.carried.duplicate()
+	turn = main.turn
+	press(main, KEY_RIGHT)
+	check(main.region == 1 and main.turn == turn and main.log_lines.back() == "Walk that way again to travel on to a new region. You can't come back to this one, and the next one is tougher.", "walking off a region's edge asks first (%s)" % main.log_lines.back())
+	press(main, KEY_RIGHT)
+	check(main.region == 2 and main.run_regions == 2 and player.grid_pos == Vector2i(0, 20) and main.turn == turn + 1, "walking that way again: a new region, and you arrive on its west edge (%s)" % player.grid_pos)
+	check(main.ow_strength == player.level + Overworld.REGION_STEP and main.log_lines.has("You travel on to region 2 of the overworld. Its enemies are as strong as on depth %d." % main.ow_strength), "its enemies are a depth stronger (%d)" % main.ow_strength)
+	check(player.hp == hp and main.carried == carried and main.chests.values().all(func(c): return not c.open), "no healing on the way, you still carry what you found, and its chests are full")
+
+	# The Cow's arena: beat it, and the portal home opens in the middle.
+	main.arena_chance = 1.0
+	main._new_region(Vector2i(0, 36))
+	var cow = main._boss()
+	check(main.arena.has_area() and cow != null and main.arena.has_point(cow.grid_pos) and main.stairs == main.NOWHERE, "a region with an arena: the Cow waits in it, and there's no portal yet")
+	check(cow != null and cow.max_hp == 20 + 8 * maxi(main.ow_strength, Raids.BOSS_MIN_DEPTH), "the Cow is as strong as a raid's, as on depth %d at least" % Raids.BOSS_MIN_DEPTH)
+	if cow:
+		cow.take_damage(cow.hp)
+	check(main.arena.has_point(main.stairs) and main.floor_cells.has(main.stairs) and Vector2(main.stairs).distance_to(main.arena.get_center()) <= 1.5, "beating it opens the portal home in the middle of the arena (%s)" % main.stairs)
+	check(main.log_lines.has("The Cow is beaten! A portal home opens in the middle of the arena.") and same_color(main._ow_map.get_pixelv(main.stairs), main.LAND_COLORS.portal), "the log says so, and it's on the minimap")
+	main.arena_chance = 0.0
+	main._new_region(Vector2i(0, 36))
+	main.arena_chance = chance
+	check(not main.arena.has_area() and main._boss() == null and main.floor_cells.has(main.stairs) and Overworld._dist(main.stairs, Vector2i(0, 36)) >= Overworld.PORTAL_FROM, "a region without one: a portal home stands far off in the open")
+
+	# The portal home: what you carried is yours now, and the run goes on.
+	clear_enemies(main)
+	var portal: Vector2i = main.stairs
+	at = beside(main, portal)
+	player.place(at)
+	var seed: String = Farm.SEEDS.keys()[0]
+	main.carried = {wood = 5, stone = 2}
+	main.carried_seeds = {seed: 3}
+	main.food = Farm.none(Farm.FOODS)
+	main.food.bread = 2
+	var home: Dictionary = Base.load_changes(main.base_save_path)
+	runs = stats.runs
+	press(main, ARROW_KEYS[portal - at])
+	check(main.in_base() and main.region == 0 and main.depth == 0 and main.return_depth == 0, "the portal takes you home")
+	check(main.wood == home.wood + 5 and main.materials.stone == home.materials.stone + 2 and main.seeds[seed] == home.seeds[seed] + 3 and main.carried.is_empty() and main.carried_seeds.is_empty(), "with what you carried: yours to build and plant with now")
+	saved = Base.load_changes(main.base_save_path)
+	check(main.food.bread == 2 and saved.food.bread == 2 and saved.wood == main.wood and saved.materials.stone == main.materials.stone and saved.seeds[seed] == main.seeds[seed] and not saved.away, "your food goes back in the larder, and your base is saved with it all")
+	check(main.log_lines.has("The portal takes you home with %s, %s and %s." % [Builds.amount("wood", 5), Builds.amount("stone", 2), Farm.amount(Farm.SEEDS, seed, 3)]), "the log says what you brought (%s)" % [main.log_lines.slice(-3)])
+	sit_by_fire(main)
+	ui._pick(0)
+	var lines: Array = texts(ui._stories)
+	check(lines.has("Overworld regions") and lines.has("Regions explored") and lines.has("Chests opened") and lines.has(str(stats.chests)) and lines.has(str(stats.regions)), "Stories counts the regions and the chests (%s)" % [lines])
+	press(ui, KEY_ESCAPE)
+	press(ui, KEY_ESCAPE)
+	turn = main.turn
+	main._descend()
+	check(main.depth == 1 and stats.runs == runs and main.turn == turn, "the run goes on: the portal in your base leads down to depth 1")
+
+	# Saving: Play carries on out there just as it was.
+	main.depth = 0
+	main.region = 2
+	main._new_region(Vector2i(0, 30))
+	press(main, KEY_SPACE)
+	for c in main.chests:
+		if not main.chests[c].open:
+			main.chests[c].open = true
+			main._repaint(c)
+			break
+	main.carried = {stone = 2}
+	main.carried_seeds = {seed: 1}
+	main.free_picks = 1
+	main._save_run()
+	var game = load_game(main)
+	check(game.in_overworld() and game.region == 2 and game.turn == main.turn and game.ow_strength == main.ow_strength and game.run_regions == main.run_regions, "Play carries on in the same region of the overworld, on the same turn")
+	check(game.floor_cells == main.floor_cells and game.ow_ground == main.ow_ground and game.ow_walls == main.ow_walls and game.base_props == main.base_props, "with the same ground, walls, trees, rocks, ore, water, tents and graves")
+	check(game.chests == main.chests and game.chests.values().any(func(c): return c.open) and game.stairs == main.stairs and game.arena == main.arena, "the same chests (the open one still open), and the way home where it was")
+	check(game.seen_cells == main.seen_cells and game._ow_map.get_data() == main._ow_map.get_data(), "the places you've seen, on the minimap too")
+	check(enemy_list(game) == enemy_list(main) and RunSave.unit_vars(game.player) == RunSave.unit_vars(player), "you and the enemies are just as you were")
+	check(game.carried == main.carried and game.carried_seeds == main.carried_seeds and game.food == main.food, "and so is what you carry")
+	check(game.state == game.State.LEVEL_UP and game._level_ui._title.text == "Treasure! Pick a card", "a card from a chest you hadn't picked yet is waiting")
+	check(hud_top(game) == hud_top(main) and game.log_lines.back() == "Welcome back! Your run carries on in region 2 of the overworld.", "the bar reads the same, and the log says welcome back (%s)" % game.log_lines.back())
+	game.free()
+	main._camera.make_current()
+	main._save_run()
+	var code := SaveCode.make(main.base_save_path)
+	var read := SaveCode.read(code)
+	check(read.has("files") and SaveCode.describe(read.files) == "A run in region 2 of the overworld at level %d." % player.level, "a save code holds a run out here, and says so (%s)" % SaveCode.describe(read.get("files", {run = ""})))
+	var run: Dictionary = main._run_save()
+	run.overworld.rows = ["..#"]
+	RunSave.save(run)
+	game = load_game(main)
+	check(game.in_overworld() and game.region == 2 and game.map_rect() == main.map_rect() and game.floor_cells.has(game.player.grid_pos) and not game.enemies.is_empty(), "a region that doesn't add up: you carry on in a new one")
+	game.free()
+	main._camera.make_current()
+
+	# Dying out here: what you carried is lost, and the run is over.
+	var stone_home: int = Base.load_changes(main.base_save_path).materials.stone
+	main.carried = {stone = 3}
+	main.carried_seeds = {seed: 2}
+	main.free_picks = 1
+	main._save_run()
+	player.revives = 0
+	player.take_damage(player.hp)
+	check(main.state == main.State.DEAD and main.carried.is_empty() and main.carried_seeds.is_empty() and main.free_picks == 0 and Farm.total(main.food) == 0, "dying out here loses what you carried")
+	check(main.log_lines.any(func(line): return line.begins_with("You died in region 2 of the overworld at level %d." % player.level)), "the log says where you died")
+	check(stats.last.region == 2 and Stats.last_run(stats).begins_with("Died in the overworld at level %d" % player.level), "Stories: the last run ended in the overworld (%s)" % Stats.last_run(stats))
+	check(not RunSave.exists() and Base.load_changes(main.base_save_path).materials.stone == stone_home, "the run is over, and nothing you carried reached your base")
+
+	main.state = main.State.PLAYER_TURN
+	player.hp = player.max_hp
+	player.level = 1
+	player.xp_to_next = xp_to_next
+	player.night_vision = night_vision
+	main.region = 0
+	main.depth = 0
+	main.return_depth = 0
+	main.run_depth = 0
+	main.run_regions = 0
+	main.arena_chance = chance
+	main.food = Farm.none(Farm.FOODS)
+	DirAccess.remove_absolute(main.base_save_path)
+	main._new_floor()
+	RunSave.clear()

@@ -93,7 +93,11 @@ static func describe(files: Dictionary) -> String:
 		return "No run in progress."
 	var level = run.player.get("level", 1)
 	var depth: int = run.main.depth
-	return "A run %s at level %d." % ["in your base" if depth == 0 else "on depth %d" % depth, level if typeof(level) == TYPE_INT else 1]
+	var region = run.main.get("region", 0)
+	var where := "in your base" if depth == 0 else "on depth %d" % depth
+	if typeof(region) == TYPE_INT and region > 0:
+		where = "in region %d of the overworld" % region
+	return "A run %s at level %d." % [where, level if typeof(level) == TYPE_INT else 1]
 
 
 static func _sign(packed: PackedByteArray) -> PackedByteArray:

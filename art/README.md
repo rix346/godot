@@ -29,6 +29,13 @@ Anything without a file is drawn as a coloured square with a letter.
 | `wall_stone.png`, `wall_steel.png`, `wall_obsidian.png` | walls you build (a wooden wall uses `base_wall.png`) |
 | `gate_<material>.png`, `spikes_<material>.png`, `barricade_<material>.png` (`gate_wood.png`, `spikes_obsidian.png`, ...) | gates, spikes and barricades you build, in `wood`, `stone`, `steel` and `obsidian`. Like the walls you build, they're drawn on top of `base_floor.png`, so transparency works (until they exist, simple shapes in the material's colour) |
 | `totem.png` | the totem you build in your base to call raids, drawn on top of `base_floor.png`, so transparency works (until it exists, a carved post with wings, whose eyes glow red during a raid) |
+| `ow_grass.png`, `ow_path.png` | the ground in the overworld, and the dirt paths between its structures and through bandit camps (until they exist, plain teal-green and brown) |
+| `ruin_wall.png`, `ruin_floor.png` | the walls of a ruined tower, and the floor of ruined towers and crypts |
+| `crypt_wall.png` | the walls of a crypt |
+| `fence.png`, `field.png` | the fence round an overgrown farm, and its field |
+| `arena_wall.png`, `arena_floor.png` | the arena where the Cow waits in the overworld. A bandit camp's walls use `base_wall.png` |
+| `tent.png`, `grave.png` | tents in bandit camps and graves round crypts, drawn on top of the ground, so transparency works (until they exist, a canvas tent and a grey headstone with a cross) |
+| `chest.png`, `chest_open.png` | chests in the overworld, shut and opened, drawn on top of the ground, so transparency works (until they exist, a wooden box with a gold lock, dark inside once it's open) |
 | `crafting_table.png` | the crafting table you build in your base, drawn on top of `base_floor.png`, so transparency works (until it exists, a workbench with a pot and a knife on it) |
 | `plant_<seed>_<stage>.png` (`plant_wheat_0.png` ... `plant_wheat_3.png`, the same for `carrot` and `potato`, and `plant_sapling_0.png` ... `plant_sapling_2.png`) | what you plant in your base, by how many floors down it has grown: 0 is just planted and 3 is ripe. A sapling is a tree (`tree.png`) after stage 2. Drawn on top of `base_floor.png`, so transparency works. A missing stage uses the one before it, so `plant_wheat_0.png` on its own covers every stage of wheat (until they exist, dug-up soil with seeds in it, then sprouts, leaves and the ripe crop, and for a sapling a twig that grows a crown) |
 | `farmer.png` | the farmer who sometimes visits your base, drawn on top of `base_floor.png`, so transparency works (until it exists, a man in a straw hat and blue overalls with a pitchfork) |

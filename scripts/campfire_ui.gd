@@ -37,7 +37,7 @@ const OPTIONS := [
 
 var _player
 var _stats: Dictionary
-var _run: Dictionary  # this run so far: {started, level, depth, kills, turns, coins}
+var _run: Dictionary  # this run so far: {started, level, depth, regions, kills, turns, coins}
 var _wood := 0
 var _land := {}  # your land (see main.gd's _land_summary): {plots = {plot: {owned, for_sale, picture, enemies}}, price}
 var _page := ""  # "" for the three cards, or "stories", "burn" or "land"
@@ -225,11 +225,11 @@ func _fill_stories() -> void:
 	_stories.add_child(columns)
 	if _run.get("started", false):
 		columns.add_child(_stat_column("This run", [
-			["Level", _run.level], ["Deepest depth", _run.depth], ["Kills", _run.kills],
-			["Turns", _run.turns], ["Coins", _run.coins]]))
+			["Level", _run.level], ["Deepest depth", _run.depth], ["Overworld regions", _run.regions],
+			["Kills", _run.kills], ["Turns", _run.turns], ["Coins", _run.coins]]))
 	else:
 		var waiting := _stat_column("This run", [])
-		waiting.add_child(_text("Not started yet.\nWalk into the portal\nto begin one.", 16, GREY))
+		waiting.add_child(_text("Not started yet.\nWalk into the portal,\nor off your land into\nthe overworld, to\nbegin one.", 16, GREY))
 		columns.add_child(waiting)
 	var s := _stats
 	columns.add_child(_stat_column("Best run", [
@@ -238,7 +238,8 @@ func _fill_stories() -> void:
 	columns.add_child(_stat_column("All runs", [
 		["Runs", s.runs], ["Enemies killed", s.kills], ["Bosses beaten", s.bosses],
 		["Raids held off", s.raids], ["Coins found", s.coins], ["Wishes made", s.wishes],
-		["Trees chopped", s.trees], ["Cards burned", s.burned]]))
+		["Trees chopped", s.trees], ["Cards burned", s.burned], ["Regions explored", s.regions],
+		["Chests opened", s.chests]]))
 	var last := Stats.last_run(_stats)
 	var line := _label("Last run: " + last if last != "" else "You haven't finished a run yet.", 16, GREY)
 	line.custom_minimum_size.x = 760
